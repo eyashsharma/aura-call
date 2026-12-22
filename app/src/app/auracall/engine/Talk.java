@@ -312,7 +312,7 @@ final class Talk {
 
     /** The sound now comes out somewhere else, and with it another echo. */
     void routeChanged() {
-        if (over) return;
+        if (over || route.equals(sound.route())) return;
         keepEcho();
         route = sound.route();
         boolean open = microphone.isOpen();

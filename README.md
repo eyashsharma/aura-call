@@ -47,7 +47,8 @@ To do it without Claude, see [Build](#build), and
   and talk. A missed call rings again.
 - **Talking as on any call:** start to speak and Claude stops and listens. A
   noise only pauses it. Tapping the circle stops it too. The Speaker button
-  switches between the loudspeaker and the earpiece or a headset.
+  switches between the loudspeaker and the earpiece. With a headset connected, it opens
+  a list of the places where you can hear Claude.
 - **Alarms:** ring with the app closed, on silent, and after the phone restarts,
   even before the first unlock. An alarm can also be a call from Claude, at any time
   of the day: decline or miss it, and it comes back. With "Wake me", Claude talks with
@@ -272,6 +273,20 @@ Aura Call as the assistant.
 
 The app targets Android 9 (API 28) because later targets are not allowed to run
 programs they download. For the same reason it does not fit Google Play.
+
+### Where the sound comes out
+
+Earbuds that are still connected in the morning must not swallow a wake-up call. So
+alarms and wake-up calls ring from the phone's own loudspeaker and from a connected
+headset, and the talk of a wake-up call starts on the loudspeaker. Other calls start in
+the headset when there is one. During any call the button beside Mute changes that.
+
+- A call on a headset goes on from the loudspeaker when the headset is gone, and
+  returns to it when it is back. A choice of loudspeaker or earpiece stays.
+- Android tells apps only about the Bluetooth device it uses at the moment. When two are
+  connected, **Another Bluetooth device** opens Android's own list, from Android 14, and
+  the call follows to the one you pick there.
+- The app keeps what it learned about the echo of each place apart.
 
 ### Buttons on headsets, cars and scooters
 

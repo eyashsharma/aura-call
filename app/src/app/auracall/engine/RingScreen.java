@@ -9,6 +9,7 @@ import android.graphics.Shader;
 import android.graphics.Paint;
 import android.graphics.Canvas;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioDeviceInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -59,6 +60,9 @@ final class RingScreen extends Screen {
     private TextView mute;
     private TextView loud;
     private TextView allow;
+    /** The list of places for the sound, while it is open. */
+    private View choice;
+    private String choices = "";
     private boolean askedNow;
 
     RingScreen(Activity host) {
@@ -174,6 +178,10 @@ final class RingScreen extends Screen {
     @Override
     public boolean onBack() {
         // A ringing phone needs an answer. During a call, Back leaves the screen and the call goes on.
+        if (choice != null) {
+            closeChoice();
+            return true;
+        }
         RingWorker ring = RingWorker.current();
         if (ring != null && ring.stage() == RingWorker.Stage.TALKING) host.moveTaskToBack(true);
         return ring != null;
@@ -243,6 +251,7 @@ final class RingScreen extends Screen {
     }
 
     private void showLine(String words) {
+        choice = null;
         root.removeAllViews();
         TextView line = text(words, 26, Look.WHITE, true);
         line.setGravity(Gravity.CENTER);
@@ -253,6 +262,7 @@ final class RingScreen extends Screen {
 
     private void showRinging(final RingWorker ring) {
         final RingState state = ring.ring();
+        choice = null;
         root.removeAllViews();
         LinearLayout column = column();
         if (state.isCall()) {
@@ -305,6 +315,7 @@ final class RingScreen extends Screen {
     private void showTalk() {
         final RingWorker ring = RingWorker.current();
         if (ring == null || ring.talk() == null) return;
+        choice = null;
         root.removeAllViews();
         LinearLayout column = column();
         column.addView(gap(28));
@@ -359,7 +370,8 @@ final class RingScreen extends Screen {
         loud.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                ring.switchSpeaker();
+                if (ring.sound().hasChoice()) openChoice(ring);
+                else ring.playOn(null);
             }
         });
         TextView end = button("End call", true);
@@ -426,7 +438,84 @@ final class RingScreen extends Screen {
         allow.setVisibility(talk.turn() == Talk.Turn.NO_MICROPHONE ? View.VISIBLE : View.GONE);
         mute.setText(talk.isMuted() ? "Unmute" : "Mute");
         light(mute, talk.isMuted());
-        light(loud, ring.isLoud());
+        Sound sound = ring.sound();
+        loud.setText(sound.hasChoice() ? Sound.kind(sound.place()) + " \u25BE" : "Speaker");
+        light(loud, sound.isLoud());
+        if (choice != null && !choices.equals(choices(sound))) openChoice(ring);
+    }
+
+    /** Changes with everything that the list shows. */
+    private static String choices(Sound sound) {
+        StringBuilder all = new StringBuilder(Sound.kind(sound.place()));
+        for (AudioDeviceInfo place : sound.places()) all.append(' ').append(place.getId());
+        return all.toString();
+    }
+
+    /** Lets the user choose where the call comes out. */
+    private void openChoice(final RingWorker ring) {
+        closeChoice();
+        final Sound sound = ring.sound();
+        choices = choices(sound);
+        LinearLayout list = column();
+        list.setPadding(dp(16), dp(20), dp(16), dp(16));
+        list.setClickable(true);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(0xff141414);
+        shape.setStroke(dp(1), 0xff333333);
+        shape.setCornerRadius(dp(36));
+        list.setBackground(shape);
+        list.addView(text("Hear Claude from", 16, Look.SOFT, false));
+        list.addView(gap(6));
+        for (final AudioDeviceInfo place : sound.places()) {
+            TextView one = choice(Sound.name(place), list);
+            light(one, sound.place() != null && place.getId() == sound.place().getId());
+            one.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    closeChoice();
+                    ring.playOn(place);
+                }
+            });
+        }
+        if (sound.hasOtherBluetooth()) {
+            choice("Another Bluetooth device", list).setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    closeChoice();
+                    sound.chooseOtherBluetooth(host);
+                }
+            });
+        }
+        FrameLayout around = new FrameLayout(host);
+        around.setBackgroundColor(0x99000000);
+        around.setContentDescription("Close");
+        around.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                closeChoice();
+            }
+        });
+        FrameLayout.LayoutParams low = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        low.setMargins(dp(16), 0, dp(16), dp(20));
+        around.addView(list, low);
+        choice = around;
+        root.addView(around, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private TextView choice(String words, LinearLayout list) {
+        TextView one = button(words, false);
+        one.setMaxLines(1);
+        one.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        size.topMargin = dp(8);
+        list.addView(one, size);
+        return one;
+    }
+
+    private void closeChoice() {
+        if (choice != null) root.removeView(choice);
+        choice = null;
     }
 
     private void tick() {

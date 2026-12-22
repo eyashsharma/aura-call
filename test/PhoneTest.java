@@ -41,6 +41,7 @@ import java.time.Duration;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import org.json.JSONObject;
 import org.junit.After;
@@ -730,17 +731,20 @@ public class PhoneTest {
         until("the words are made ahead", () -> lines().length == 2 && spoken().contains("Hey, medicine time!"));
         assertTrue(spoken(), spoken().contains("Hello, once more! Here is your reminder: Medicine."));
         File first = made("Hey, medicine time!");
+        android.media.AudioDeviceInfo phone = phoneSpeaker();
         ring(due("fire"));
         org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(
                 org.robolectric.shadows.util.DataSource.toDataSource(first.getPath()),
                 new org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(2000, 0));
         Object worker = ReflectionHelpers.getStaticField(Class.forName("app.auracall.engine.RingWorker"), "running");
         Object sound = ReflectionHelpers.getField(worker, "sound");
-        assertNull("first it rings", ReflectionHelpers.getField(sound, "voice"));
+        List<android.media.MediaPlayer> voices = ReflectionHelpers.getField(sound, "voices");
+        assertTrue("first it rings", voices.isEmpty());
         idle(5100);
-        assertNotNull("then it says why", ReflectionHelpers.getField(sound, "voice"));
+        assertEquals("then it says why", 1, voices.size());
+        assertEquals(phone, voices.get(0).getPreferredDevice());
         idle(2500);
-        assertNull(ReflectionHelpers.getField(sound, "voice"));
+        assertTrue(voices.isEmpty());
         open();
         slide(0.9f, true);
     }
@@ -1718,6 +1722,182 @@ public class PhoneTest {
         until("Claude gets it", () -> asked().contains("hello there"));
         press("End call");
         assertEquals(android.media.AudioManager.MODE_NORMAL, audio.getMode());
+    }
+
+    // ---- Where the sound comes out ----
+
+    private org.robolectric.shadows.ShadowAudioManager sounds() {
+        return shadowOf(app.getSystemService(android.media.AudioManager.class));
+    }
+
+    /** Connects something that plays sound, as Android 16 tells it. */
+    private android.media.AudioDeviceInfo connect(String name, int type) {
+        android.media.AudioDeviceInfo device = org.robolectric.shadows.AudioDeviceInfoBuilder.newBuilder().setType(type).build();
+        Object port = ReflectionHelpers.getField(device, "mPort");
+        ReflectionHelpers.setField(android.media.AudioPort.class, port, "mName", name);
+        ReflectionHelpers.setField(android.media.AudioPort.class, port, "mHandle", ReflectionHelpers.callConstructor(
+                ReflectionHelpers.loadClass(getClass().getClassLoader(), "android.media.AudioHandle"),
+                ReflectionHelpers.ClassParameter.from(int.class, name.hashCode() * 31 + type)));
+        ReflectionHelpers.setField(android.media.AudioPort.class, port, "mRole", 2);
+        if (type != android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) sounds().addAvailableCommunicationDevice(device, true);
+        sounds().addOutputDevice(device, true);
+        idle(1000);
+        return device;
+    }
+
+    private void disconnect(android.media.AudioDeviceInfo device) {
+        sounds().removeAvailableCommunicationDevice(device, true);
+        sounds().removeOutputDevice(device, true);
+    }
+
+    private android.media.AudioDeviceInfo phoneSpeaker() {
+        android.media.AudioDeviceInfo speaker = connect("", android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+        connect("", android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+        return speaker;
+    }
+
+    private android.media.AudioDeviceInfo heardFrom() {
+        return app.getSystemService(android.media.AudioManager.class).getCommunicationDevice();
+    }
+
+    /** Where each player that rings was sent. */
+    private List<android.media.AudioDeviceInfo> ringsFrom() throws Exception {
+        List<android.media.AudioDeviceInfo> places = new ArrayList<>();
+        Object ring = ReflectionHelpers.getStaticField(Class.forName("app.auracall.engine.RingWorker"), "running");
+        Object sound = ReflectionHelpers.getField(ring, "sound");
+        List<android.media.MediaPlayer> players = ReflectionHelpers.getField(sound, "players");
+        for (android.media.MediaPlayer player : players) places.add(player.getPreferredDevice());
+        return places;
+    }
+
+    private void aRingtoneIsThere() {
+        android.net.Uri tone = android.net.Uri.parse("content://settings/system/ringtone");
+        for (int type : new int[] {android.media.RingtoneManager.TYPE_RINGTONE, android.media.RingtoneManager.TYPE_ALARM}) {
+            android.media.RingtoneManager.setActualDefaultRingtoneUri(app, type, tone);
+        }
+        org.robolectric.shadows.ShadowMediaPlayer.setMediaInfoProvider(source -> new org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(2000, 0));
+    }
+
+    @Test
+    public void earbudsDoNotKeepAWakeUpCallToThemselves() throws Exception {
+        aRingtoneIsThere();
+        android.media.AudioDeviceInfo phone = phoneSpeaker();
+        android.media.AudioDeviceInfo music = connect("Buds", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP);
+        android.media.AudioDeviceInfo buds = connect("Buds", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        assertEquals("", act("saveAlarm", "{\"time\":\"06:45\",\"kind\":\"call\",\"wake\":true}"));
+        ring(due("fire"));
+        assertEquals(Arrays.asList(phone, music), ringsFrom());
+        open();
+        answerNow();
+        assertEquals("the talk is in the room too", phone, heardFrom());
+        idle(3000);
+        assertEquals(phone, heardFrom());
+        press("Speaker");
+        press("Buds");
+        assertEquals("until the user wants it elsewhere", buds, heardFrom());
+        press("End call");
+    }
+
+    @Test
+    public void anAlarmRingsFromThePhone() throws Exception {
+        aRingtoneIsThere();
+        android.media.AudioDeviceInfo phone = phoneSpeaker();
+        assertEquals("", act("saveAlarm", "{\"time\":\"12:15\",\"kind\":\"alarm\",\"label\":\"Lunch\"}"));
+        ring(due("fire"));
+        assertEquals(Arrays.asList(phone), ringsFrom());
+    }
+
+    @Test
+    public void otherCallsStartInTheHeadset() throws Exception {
+        aRingtoneIsThere();
+        phoneSpeaker();
+        android.media.AudioDeviceInfo helmet = connect("Helmet", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        ring(call());
+        assertEquals("Android decides", Collections.singletonList(null), ringsFrom());
+        answerNow();
+        assertEquals(helmet, heardFrom());
+    }
+
+    @Test
+    public void choosingWhereToHearClaude() throws Exception {
+        android.media.AudioDeviceInfo phone = phoneSpeaker();
+        beginACall();
+        assertEquals(phone, heardFrom());
+        press("Speaker");
+        assertEquals("nothing else to choose", android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, heardFrom().getType());
+        press("Speaker");
+        assertEquals(phone, heardFrom());
+        android.media.AudioDeviceInfo buds = connect("Buds", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        android.media.AudioDeviceInfo again = connect("Buds", 26);
+        android.media.AudioDeviceInfo wired = connect("", android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET);
+        assertEquals("a talk does not jump away", phone, heardFrom());
+        press("Speaker \u25BE");
+        assertTrue(words(), words().contains("Hear Claude from / Speaker / Earpiece / Buds / Headset / Another Bluetooth device"));
+        picture("choice");
+        assertTrue(screen.get().getWindow().getDecorView().isShown());
+        press("Close");
+        assertFalse(words().contains("Hear Claude from"));
+        press("Speaker \u25BE");
+        screen.get().onBackPressed();
+        assertFalse("Back closes only the list", words().contains("Hear Claude from"));
+        press("Speaker \u25BE");
+        press("Headset");
+        assertEquals(wired, heardFrom());
+        press("Headset \u25BE");
+        press("Buds");
+        assertEquals("the newer kind of Bluetooth", again, heardFrom());
+        assertTrue(words(), words().contains("Bluetooth \u25BE") && !words().contains("Hear Claude from"));
+        picture("bluetooth");
+        hear("hello there");
+        until("Claude gets it", () -> asked().contains("hello there"));
+        press("End call");
+        assertEquals(null, heardFrom());
+    }
+
+    @Test
+    @Config(shadows = {Room.Loudspeaker.class, Room.Voice.class, Room.Switcher.class})
+    public void anotherBluetoothDevice() throws Exception {
+        android.media.AudioDeviceInfo phone = phoneSpeaker();
+        android.media.AudioDeviceInfo buds = connect("Buds", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        beginACall();
+        press("Bluetooth \u25BE");
+        press("Speaker");
+        assertEquals(phone, heardFrom());
+        press("Speaker \u25BE");
+        press("Another Bluetooth device");
+        assertEquals("Android shows its list", 1, Room.lists);
+        assertEquals(phone, heardFrom());
+        disconnect(buds);
+        assertEquals(connect("Scooter", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO), heardFrom());
+        press("End call");
+    }
+
+    @Test
+    public void theCallFollowsAHeadset() throws Exception {
+        android.media.AudioDeviceInfo phone = phoneSpeaker();
+        android.media.AudioDeviceInfo buds = connect("Buds", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        beginACall();
+        assertEquals(buds, heardFrom());
+        // Another device takes over in Android's own list.
+        disconnect(buds);
+        android.media.AudioDeviceInfo scooter = connect("Scooter", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        assertEquals(scooter, heardFrom());
+        press("Bluetooth \u25BE");
+        assertTrue(words(), words().contains("Scooter") && !words().contains("Buds"));
+        disconnect(scooter);
+        idle(1000);
+        assertEquals("nothing is lost when it is gone", phone, heardFrom());
+        assertTrue("the open list keeps up: " + words(), words().contains("Hear Claude from") && !words().contains("Scooter"));
+        press("Close");
+        scooter = connect("Scooter", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        assertEquals("it is back", scooter, heardFrom());
+        press("Bluetooth \u25BE");
+        press("Earpiece");
+        disconnect(scooter);
+        connect("Buds", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        assertEquals("the user's choice stays", android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, heardFrom().getType());
+        hear("hello there");
+        until("Claude gets it", () -> asked().contains("hello there"));
     }
 
     @Test

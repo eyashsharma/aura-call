@@ -4,6 +4,7 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioDeviceInfo;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -294,13 +295,14 @@ final class RingWorker extends Worker {
         // Opens the full screen at once when Android allows it: while this app shows, or with
         // the permission to show over other apps. Otherwise the notification opens it.
         host.startActivity(Notices.ringScreen(host));
-        sound.ring(ring.isCall());
+        // Earbuds that are still connected must not be all that rings.
+        sound.ring(ring.isCall(), !ring.isCall() || ring.wakes);
     }
 
     private void leaveItToThePhoneApp() {
         host.startForeground(Notices.RING_ID, Notices.status(host, title(ring) + " is calling"));
         // The phone app keeps quiet on a silent phone, and Claude's calls never do.
-        if (sound.isPhoneSilent()) sound.ring(true);
+        if (sound.isPhoneSilent()) sound.ring(true, false);
         final Telephone mine = telephone;
         main.postDelayed(new Runnable() {
             @Override
@@ -481,7 +483,13 @@ final class RingWorker extends Worker {
         stage = Stage.TALKING;
         since = android.os.SystemClock.elapsedRealtime();
         host.startForeground(Notices.RING_ID, Notices.inCall(host, title(ring), elsewhere && watcher == null));
-        sound.startTalking();
+        sound.startTalking(ring.wakes, new Runnable() {
+            @Override
+            public void run() {
+                if (talk != null) talk.routeChanged();
+                tell();
+            }
+        });
         sound.tick();
         if (!Main.isUnlocked(host)) {
             // Right after a restart, Claude is out of reach until the first unlock.
@@ -511,14 +519,16 @@ final class RingWorker extends Worker {
         tell();
     }
 
-    boolean isLoud() {
-        return sound.isLoud();
+    /** Knows where the call comes out, and where else it could. */
+    Sound sound() {
+        return sound;
     }
 
-    /** Switches between the loudspeaker and the earpiece or a headset. */
-    void switchSpeaker() {
+    /** Takes the call to another place, or with null from the loudspeaker to the earpiece and back. */
+    void playOn(AudioDeviceInfo place) {
         if (stage != Stage.TALKING || talk == null) return;
-        sound.setLoud(!sound.isLoud());
+        if (place == null) sound.goToOther();
+        else sound.go(place);
         talk.routeChanged();
         tell();
     }

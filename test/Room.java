@@ -50,6 +50,7 @@ final class Room {
             random = new Random(1);
         }
         echo = 0;
+        lists = 0;
         onlineFails = false;
         voiceTakes = 0;
         microphoneBroken = false;
@@ -121,6 +122,23 @@ final class Room {
                 }
             }
             return count;
+        }
+    }
+
+    /** How often Android's own list of devices was opened. */
+    static int lists;
+
+    @org.robolectric.annotation.Implements(android.media.MediaRouter2.class)
+    public static class Switcher {
+        @Implementation
+        protected static android.media.MediaRouter2 getInstance(android.content.Context context) {
+            return org.robolectric.shadow.api.Shadow.newInstanceOf(android.media.MediaRouter2.class);
+        }
+
+        @Implementation
+        protected boolean showSystemOutputSwitcher() {
+            lists++;
+            return true;
         }
     }
 

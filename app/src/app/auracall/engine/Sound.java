@@ -2,6 +2,7 @@ package app.auracall.engine;
 
 import android.content.Context;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioFormat;
@@ -11,10 +12,13 @@ import android.media.MediaPlayer;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -23,6 +27,8 @@ import java.util.List;
  * Rings, vibrates and sets the phone up for a call. Ringing plays as alarm sound,
  * so it is heard while the phone is on silent. A call uses the phone's call mode,
  * which has the echo canceller. The volume goes back to what it was afterwards.
+ * Whoever sleeps next to connected earbuds has to wake up too, so what gets people
+ * up always comes out of the phone itself. Use it on the main thread.
  */
 final class Sound {
     static final int RING_STREAM = AudioManager.STREAM_ALARM;
@@ -30,21 +36,55 @@ final class Sound {
     private static final int RATE = 22050;
     /** How loud the ringing is while words are said. */
     private static final float BEHIND_WORDS = 0.1f;
-    /** AudioDeviceInfo.TYPE_BLE_HEADSET, from Android 12. */
+    /** AudioDeviceInfo.TYPE_BLE_HEADSET and TYPE_BLE_SPEAKER, from Android 12. */
     private static final int BLE_HEADSET = 26;
+    private static final int BLE_SPEAKER = 27;
+    /** What a call takes by itself, the best first. */
+    private static final List<Integer> HEADSETS = Arrays.asList(BLE_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_HEARING_AID, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, BLE_SPEAKER);
+    private static final List<Integer> WIRED = Arrays.asList(AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES);
+    /** Going from one Bluetooth device to another takes one away before it brings the other. */
+    private static final long SETTLE_MILLIS = 700;
 
     private final Context context;
     private final AudioManager manager;
     private final Vibrator vibrator;
     private AudioFocusRequest focus;
-    private MediaPlayer player;
+    /** One for each place that rings. */
+    private final List<MediaPlayer> players = new ArrayList<MediaPlayer>();
     private AudioTrack tone;
-    /** Says the words of an alarm. */
-    private MediaPlayer voice;
+    /** Say the words of an alarm, in the same places. */
+    private final List<MediaPlayer> voices = new ArrayList<MediaPlayer>();
+    private boolean surely;
     private int stream = RING_STREAM;
     private int before = -1;
     private boolean calling;
-    private boolean loud = true;
+    /** Where the call comes out, or null when the phone names no places. */
+    private AudioDeviceInfo place;
+    /** The call belongs on a headset, also when that is gone for a moment. */
+    private boolean onHeadset;
+    private boolean sawBluetooth;
+    private Runnable moved;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable settle = new Runnable() {
+        @Override
+        public void run() {
+            settle();
+        }
+    };
+    private final AudioDeviceCallback changes = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+            settleSoon();
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+            settleSoon();
+        }
+    };
 
     Sound(Context context) {
         this.context = context;
@@ -61,7 +101,11 @@ final class Sound {
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
     }
 
-    void ring(boolean call) {
+    /**
+     * @param surely true when it has to be heard next to the phone, whatever is connected
+     */
+    void ring(boolean call, boolean surely) {
+        this.surely = surely;
         volume(RING_STREAM, 0.9f);
         AudioAttributes sound = attributes(AudioAttributes.CONTENT_TYPE_SONIFICATION);
         takeFocus(sound);
@@ -73,20 +117,24 @@ final class Sound {
 
     /** Says something over the ringing, which goes quiet meanwhile. */
     void speak(File words) {
-        if (voice != null) return;
-        voice = new MediaPlayer();
+        if (!voices.isEmpty()) return;
         try {
-            voice.setAudioAttributes(attributes(AudioAttributes.CONTENT_TYPE_SPEECH));
-            voice.setDataSource(words.getPath());
-            voice.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+            for (AudioDeviceInfo where : ringingPlaces()) {
+                MediaPlayer voice = new MediaPlayer();
+                voices.add(voice);
+                voice.setAudioAttributes(attributes(AudioAttributes.CONTENT_TYPE_SPEECH));
+                voice.setDataSource(words.getPath());
+                voice.prepare();
+                send(voice, where);
+            }
+            voices.get(voices.size() - 1).setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override
                 public void onCompletion(MediaPlayer done) {
                     endSpeaking();
                 }
             });
-            voice.prepare();
             ringing(BEHIND_WORDS);
-            voice.start();
+            for (MediaPlayer voice : voices) voice.start();
         } catch (IOException unreadable) {
             endSpeaking();
         } catch (RuntimeException unreadable) {
@@ -95,13 +143,35 @@ final class Sound {
     }
 
     private void endSpeaking() {
-        if (voice != null) voice.release();
-        voice = null;
+        release(voices);
         ringing(1);
     }
 
+    private static void release(List<MediaPlayer> all) {
+        for (MediaPlayer one : all) one.release();
+        all.clear();
+    }
+
+    /** Null stands for wherever Android plays an alarm. */
+    private List<AudioDeviceInfo> ringingPlaces() {
+        AudioDeviceInfo phone = null;
+        AudioDeviceInfo headset = null;
+        for (AudioDeviceInfo one : manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            int type = one.getType();
+            if (type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER && phone == null) phone = one;
+            if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                    || HEADSETS.contains(type) && type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO) headset = one;
+        }
+        if (!surely || phone == null || Build.VERSION.SDK_INT < 28) return Collections.singletonList(null);
+        return headset == null ? Collections.singletonList(phone) : Arrays.asList(phone, headset);
+    }
+
+    private static void send(MediaPlayer player, AudioDeviceInfo where) {
+        if (where != null && !player.setPreferredDevice(where)) Brain.LOG.add("The phone did not take a place to ring");
+    }
+
     private void ringing(float part) {
-        if (player != null) player.setVolume(part, part);
+        for (MediaPlayer player : players) player.setVolume(part, part);
         if (tone != null) tone.setVolume(part);
     }
 
@@ -113,52 +183,167 @@ final class Sound {
     /** Stops the ringing. */
     void quiet() {
         vibrator.cancel();
-        if (voice != null) voice.release();
-        voice = null;
-        if (player != null) {
-            player.release();
-            player = null;
-        }
+        release(voices);
+        release(players);
         if (tone != null) {
             tone.release();
             tone = null;
         }
     }
 
-    void startTalking() {
+    /**
+     * @param surely true when the call has to be heard next to the phone, whatever is connected
+     * @param moved runs when the sound has gone somewhere else by itself, or could now go elsewhere
+     */
+    void startTalking(boolean surely, Runnable moved) {
         quiet();
         restoreVolume();
         dropFocus();
         takeFocus(callAttributes());
         calling = true;
+        this.moved = moved;
         manager.setMode(AudioManager.MODE_IN_COMMUNICATION);
-        setLoud(headset() == null);
+        AudioDeviceInfo headset = headset();
+        go(surely || headset == null ? device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) : headset);
         volume(CALL_STREAM, 0.8f);
+        manager.registerAudioDeviceCallback(changes, main);
     }
 
     /** Asks again for the sound of a call, when something else may have changed it. */
     void talkAgain() {
         manager.setMode(AudioManager.MODE_IN_COMMUNICATION);
-        setLoud(loud);
+        apply();
     }
+
+    // ---- Where a call comes out ----
 
     /** True when the call comes out of the loudspeaker. */
     boolean isLoud() {
-        return loud;
+        return place == null || place.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
     }
 
-    /** Chooses the loudspeaker, or else a headset when there is one, or else the earpiece. */
-    void setLoud(boolean on) {
-        loud = on;
+    AudioDeviceInfo place() {
+        return place;
+    }
+
+    /** The loudspeaker, the earpiece and every headset that Android offers right now. */
+    List<AudioDeviceInfo> places() {
+        List<AudioDeviceInfo> found = new ArrayList<AudioDeviceInfo>();
+        List<String> names = new ArrayList<String>();
+        List<AudioDeviceInfo> all = devices();
+        boolean wired = false;
+        for (AudioDeviceInfo one : all) wired |= WIRED.contains(one.getType());
+        List<Integer> types = new ArrayList<Integer>(Arrays.asList(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER));
+        // Before Android 12, a plugged headset takes the place of the earpiece.
+        if (!wired || Build.VERSION.SDK_INT >= 31) types.add(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+        types.addAll(HEADSETS);
+        for (int type : types) {
+            for (AudioDeviceInfo one : all) {
+                // Some headsets are there twice, in the old and the new kind of Bluetooth.
+                if (one.getType() != type || names.contains(name(one))) continue;
+                names.add(name(one));
+                found.add(one);
+                sawBluetooth |= isBluetooth(one);
+            }
+        }
+        return found;
+    }
+
+    /** What the person knows a place by. */
+    static String name(AudioDeviceInfo place) {
+        int type = place.getType();
+        if (type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) return kind(place);
+        String own = String.valueOf(place.getProductName()).trim();
+        // Android gives the name of the phone when it knows no other.
+        if (!own.isEmpty() && !own.equals(Build.MODEL)) return own;
+        return isBluetooth(place) ? "Bluetooth headset" : "Headset";
+    }
+
+    /** One word for the button. */
+    static String kind(AudioDeviceInfo place) {
+        if (place == null || place.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) return "Speaker";
+        if (place.getType() == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) return "Earpiece";
+        return isBluetooth(place) ? "Bluetooth" : "Headset";
+    }
+
+    private static boolean isBluetooth(AudioDeviceInfo place) {
+        return HEADSETS.contains(place.getType()) && !WIRED.contains(place.getType());
+    }
+
+    /** With only the loudspeaker and the earpiece, the button just goes to the other one. */
+    boolean hasChoice() {
+        for (AudioDeviceInfo one : places()) if (HEADSETS.contains(one.getType())) return true;
+        return sawBluetooth;
+    }
+
+    /** Sends the call to another place. */
+    void go(AudioDeviceInfo next) {
+        place = next;
+        onHeadset = next != null && HEADSETS.contains(next.getType());
+        apply();
+    }
+
+    /** Goes from the loudspeaker to the earpiece, or back. */
+    void goToOther() {
+        AudioDeviceInfo other = device(isLoud() ? AudioDeviceInfo.TYPE_BUILTIN_EARPIECE : AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+        if (other != null) go(other);
+    }
+
+    /**
+     * Android tells apps only about the Bluetooth device it uses right now. When several are
+     * connected, its own list has the others, from Android 14.
+     */
+    boolean hasOtherBluetooth() {
+        return sawBluetooth && Build.VERSION.SDK_INT >= 34;
+    }
+
+    /** Opens that list over the call. The call follows to the device chosen there. */
+    void chooseOtherBluetooth(Context screen) {
+        try {
+            Class<?> router = Class.forName("android.media.MediaRouter2");
+            Object mine = router.getMethod("getInstance", Context.class).invoke(null, screen);
+            if (Boolean.TRUE.equals(router.getMethod("showSystemOutputSwitcher").invoke(mine))) onHeadset = true;
+            else Brain.LOG.add("Android did not open its list of devices");
+        } catch (ReflectiveOperationException missing) {
+            Brain.LOG.add("This phone has no list of devices to open");
+        }
+    }
+
+    private void settleSoon() {
+        main.removeCallbacks(settle);
+        main.postDelayed(settle, SETTLE_MILLIS);
+    }
+
+    /** Something was connected or is gone. A call on a headset stays on one as long as there is one. */
+    private void settle() {
+        if (!calling) return;
+        AudioDeviceInfo before = place;
+        boolean there = false;
+        for (AudioDeviceInfo one : devices()) there |= place != null && one.getId() == place.getId();
+        AudioDeviceInfo headset = headset();
+        if (onHeadset && headset != null && (!there || !HEADSETS.contains(place.getType()))) {
+            go(headset);
+        } else if (!there) {
+            place = device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+            apply();
+        }
+        if (place != before) Brain.LOG.add("The sound of the call moved to: " + kind(place));
+        moved.run();
+    }
+
+    private void apply() {
         if (Build.VERSION.SDK_INT < 31) {
-            manager.setSpeakerphoneOn(on);
+            boolean bluetooth = place != null && place.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
+            manager.setSpeakerphoneOn(isLoud());
+            if (bluetooth) manager.startBluetoothSco();
+            else manager.stopBluetoothSco();
+            manager.setBluetoothScoOn(bluetooth);
             return;
         }
-        AudioDeviceInfo wanted = on ? device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) : headset();
-        if (wanted == null) wanted = device(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
-        if (wanted == null) return;
+        if (place == null) return;
         try {
-            AudioManager.class.getMethod("setCommunicationDevice", AudioDeviceInfo.class).invoke(manager, wanted);
+            Object taken = AudioManager.class.getMethod("setCommunicationDevice", AudioDeviceInfo.class).invoke(manager, place);
+            if (Boolean.FALSE.equals(taken)) Brain.LOG.add("The phone did not take the call to: " + kind(place));
         } catch (ReflectiveOperationException refused) {
             Brain.LOG.add("The phone did not switch the speaker");
         }
@@ -166,12 +351,11 @@ final class Sound {
 
     /** Names the way that the sound takes, because each has an echo of its own. */
     String route() {
-        return loud ? "speaker" : headset() != null ? "headset" : "earpiece";
+        return isLoud() ? "speaker" : onHeadset ? "headset " + name(place) : "earpiece";
     }
 
     private AudioDeviceInfo headset() {
-        for (int type : new int[] {BLE_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_HEARING_AID,
-                AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES}) {
+        for (int type : HEADSETS) {
             AudioDeviceInfo found = device(type);
             if (found != null) return found;
         }
@@ -196,14 +380,21 @@ final class Sound {
         return Arrays.asList(manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS));
     }
 
+    // ---- The end, and the parts ----
+
     void finish() {
         quiet();
         dropFocus();
         restoreVolume();
         if (!calling) return;
         calling = false;
+        sawBluetooth = false;
+        main.removeCallbacks(settle);
+        manager.unregisterAudioDeviceCallback(changes);
         if (Build.VERSION.SDK_INT < 31) {
             manager.setSpeakerphoneOn(false);
+            manager.stopBluetoothSco();
+            manager.setBluetoothScoOn(false);
         } else {
             try {
                 AudioManager.class.getMethod("clearCommunicationDevice").invoke(manager);
@@ -254,19 +445,22 @@ final class Sound {
     private boolean play(int type, AudioAttributes sound) {
         Uri uri = RingtoneManager.getActualDefaultRingtoneUri(context, type);
         if (uri == null) return false;
-        MediaPlayer attempt = new MediaPlayer();
         try {
-            attempt.setAudioAttributes(sound);
-            attempt.setDataSource(context, uri);
-            attempt.setLooping(true);
-            attempt.prepare();
-            attempt.start();
-            player = attempt;
+            for (AudioDeviceInfo where : ringingPlaces()) {
+                MediaPlayer player = new MediaPlayer();
+                players.add(player);
+                player.setAudioAttributes(sound);
+                player.setDataSource(context, uri);
+                player.setLooping(true);
+                player.prepare();
+                send(player, where);
+                player.start();
+            }
             return true;
         } catch (IOException unreadable) {
-            attempt.release();
+            release(players);
         } catch (RuntimeException unreadable) {
-            attempt.release();
+            release(players);
         }
         return false;
     }
@@ -295,6 +489,7 @@ final class Sound {
                 .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(wave.length * 2).build();
         tone.write(wave, 0, wave.length);
         tone.setLoopPoints(0, wave.length, -1);
+        tone.setPreferredDevice(ringingPlaces().get(0));
         tone.play();
     }
 }
