@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aura Call</title>
+<style>
+  @font-face { font-family:Doto; src:url(doto.ttf); font-weight:100 900; }
+  :root { --text:#fff; --soft:#a3a3a3; --line:#2a2a2a; --green:#6bff4f; --lime:#aaff1e; --ink:#0a0f04; --bad:#ff7a70;
+    --lit:linear-gradient(120deg, var(--green), var(--lime)); --gloss:linear-gradient(#1b1b1b, #070707); }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html { background:#000; }
+  body { margin:0; padding:20px 16px 150px; background:#000; color:var(--text); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width:560px; margin:0 auto; }
+  h1, h2, .dots { font-family:Doto, system-ui, sans-serif; font-weight:900; font-variation-settings:"ROND" 100; line-height:1.15; }
+  h1 { margin:4px 0 18px; font-size:34px; }
+  h2 { margin:0 0 6px; font-size:23px; }
+  h3 { margin:0; font-size:16px; font-weight:600; }
+  p { margin:0 0 12px; overflow-wrap:anywhere; }
+  .soft { color:var(--soft); }
+  .small { font-size:14px; }
+  section { position:relative; margin-top:14px; padding:18px; background:var(--gloss); border-radius:26px; box-shadow:inset 0 1px 0 rgba(255,255,255,.32), inset 0 0 0 1px #1d1d1d; }
+  button { min-height:48px; padding:10px 20px; border:1px solid #333; border-radius:26px; background:#141414; color:var(--text); font:600 16px system-ui, sans-serif; }
+  button.go { width:100%; border:0; background:var(--lit); color:var(--ink); }
+  button.wide { width:100%; margin-top:10px; }
+  button:active { filter:brightness(1.2); }
+  button:disabled { opacity:.5; }
+  :focus-visible { outline:2px solid var(--lime); outline-offset:2px; }
+  input[type=text], input[type=url], input[type=date], textarea, select { width:100%; min-height:48px; padding:10px 14px; border:1px solid #333; border-radius:16px; background:#000; color:var(--text); font:16px/1.4 system-ui, sans-serif; }
+  textarea { min-height:84px; margin-bottom:10px; resize:vertical; }
+  label { display:block; margin-bottom:6px; color:var(--soft); font-size:14px; }
+  progress { -webkit-appearance:none; appearance:none; display:block; width:100%; height:8px; margin-bottom:8px; border:0; border-radius:4px; overflow:hidden; background:#333; }
+  progress::-webkit-progress-bar { background:#333; }
+  progress::-webkit-progress-value { background:var(--lit); }
+  .error { padding:12px 14px; border:1px solid var(--bad); border-radius:16px; color:var(--bad); max-height:180px; overflow:auto; }
+  .row { display:flex; align-items:center; gap:12px; }
+  .row > :first-child { flex:1; min-width:0; }
+  .item { padding:14px 0; border-top:1px solid var(--line); }
+  .item:first-child { border-top:0; padding-top:0; }
+  .item:last-child { padding-bottom:0; }
+  .item p { margin:2px 0 0; }
+  .time { font-size:44px; }
+  .colon { display:inline-block; width:.36em; height:.6em; background:radial-gradient(circle at 50% 25%, #fff .055em, transparent .065em), radial-gradient(circle at 50% 78%, #fff .055em, transparent .065em); }
+  .off { opacity:.45; }
+
+  /* The same control as on the call screen, as a button. */
+  .talk { position:relative; display:block; width:100%; height:92px; margin-top:14px; padding:0; border:0; border-radius:46px; background:var(--gloss); overflow:hidden; box-shadow:inset 0 1.6px 0 rgba(255,255,255,.75), inset 0 0 0 1px #1d1d1d; }
+  .talk .fill { position:absolute; left:10px; top:10px; bottom:10px; width:36%; border-radius:36px; background:var(--lit); display:grid; place-items:center; transition:width .22s ease-out; }
+  .talk .word { position:absolute; left:42%; right:16px; top:0; bottom:0; display:grid; place-items:center; font-size:20px; font-weight:500; color:#b4b4b4; background:linear-gradient(90deg, #b4b4b4 40%, #fff 50%, #b4b4b4 60%) 120% 0 / 300% 100%; -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+  .talk svg { width:30px; height:30px; fill:var(--ink); }
+  .talk.on .fill { width:calc(100% - 20px); }
+  .talk.on .arrow { display:none; }
+  .talk:not(.on) .phone { display:none; }
+  .talk .phone { fill:none; stroke:var(--ink); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  @media (prefers-reduced-motion: no-preference) {
+    .talk .arrow { animation:run 2.4s infinite; }
+    .talk .word { animation:shine 4.8s infinite; }
+    .talk.on .phone { animation:wiggle .9s .2s; }
+    @keyframes run { 0%,40%,100% { transform:none; opacity:1; } 10% { transform:translateX(-9px); } 20% { transform:translateX(16px); opacity:1; } 24% { transform:translateX(24px); opacity:0; } 25% { transform:translateX(-14px); opacity:0; } 34% { opacity:1; } }
+    @keyframes shine { 0%,55% { background-position:120% 0; } 80%,100% { background-position:-20% 0; } }
+    @keyframes wiggle { 0%,100% { transform:none; } 20% { transform:rotate(14deg); } 40% { transform:rotate(-12deg); } 60% { transform:rotate(8deg); } 80% { transform:rotate(-5deg); } }
+  }
+
+  .status { display:flex; align-items:center; gap:12px; margin:0 4px; min-height:48px; }
+  .status::before { content:""; flex:none; width:10px; height:10px; border-radius:50%; background:var(--soft); }
+  .status.good::before { background:var(--green); }
+  .status.fix::before { background:#ffb020; }
+  .status p { flex:1; margin:0; }
+  .status button { flex:none; }
+  .next { display:flex; align-items:center; gap:12px; }
+  .next > div { flex:1; min-width:0; }
+  .next p { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .next .time { font-size:32px; }
+  .next button { flex:none; }
+  #dial { display:block; width:clamp(140px, 24vh, 260px); margin:0 auto; }
+  #dial .face { fill:url(#gloss); stroke:#1d1d1d; }
+  #dial .edge { fill:none; stroke:url(#edge); stroke-width:.8; }
+  #dial .tick { fill:#4a4a4a; }
+  #dial .tick.hour { fill:#fff; }
+  #dial .tick.now { fill:var(--lime); r:4px; }
+  #dial .hand { fill:#fff; }
+  .month { display:flex; align-items:center; }
+  .month h2 { flex:1; margin:0 0 0 6px; }
+  .month button { min-width:48px; padding:0; border:0; background:none; }
+  .month svg { width:18px; height:18px; fill:var(--soft); vertical-align:middle; }
+  #dates { display:grid; grid-template-columns:repeat(7, 1fr); margin-top:4px; text-align:center; }
+  #dates span { position:relative; height:32px; line-height:32px; font-size:15px; }
+  #dates .name { color:var(--soft); font-size:13px; }
+  #dates .past { color:#6f6f6f; }
+  #dates .today { color:var(--ink); font-weight:700; z-index:0; }
+  #dates .today::before { content:""; position:absolute; z-index:-1; left:50%; top:1px; width:30px; height:30px; margin-left:-15px; border-radius:50%; background:var(--lit); }
+  #dates .rings::after { content:""; position:absolute; left:50%; bottom:1px; width:5px; height:5px; margin-left:-2.5px; border-radius:50%; background:var(--lime); }
+  #dates .today.rings::after { bottom:4px; background:var(--ink); }
+  details { margin-top:12px; background:var(--gloss); border-radius:26px; box-shadow:inset 0 1px 0 rgba(255,255,255,.32), inset 0 0 0 1px #1d1d1d; }
+  summary { display:flex; align-items:center; gap:12px; min-height:68px; padding:12px 18px; list-style:none; cursor:pointer; border-radius:26px; }
+  summary::-webkit-details-marker { display:none; }
+  summary > span { flex:1; min-width:0; }
+  summary b { display:block; font-weight:600; font-size:17px; }
+  summary small { display:block; color:var(--soft); font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  /* The arrow of the calendar, made of dots. */
+  summary::after { content:""; flex:none; width:18px; height:18px; background:var(--soft); transform:rotate(90deg); -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Ccircle cx='6' cy='3' r='1.7'/%3E%3Ccircle cx='9.5' cy='6' r='1.7'/%3E%3Ccircle cx='13' cy='9' r='1.7'/%3E%3Ccircle cx='9.5' cy='12' r='1.7'/%3E%3Ccircle cx='6' cy='15' r='1.7'/%3E%3C/svg%3E") center / contain no-repeat; }
+  .item details { margin:0; border:0; border-radius:0; background:none; box-shadow:none; }
+  .item summary { min-height:48px; padding:0; }
+  details[open] > summary::after { background:var(--lit); transform:rotate(-90deg); }
+  #settings > details > summary b { font:900 23px/1.15 Doto, system-ui, sans-serif; font-variation-settings:"ROND" 100; }
+  #more details { margin:0; border-top:1px solid var(--line); border-radius:0; background:none; box-shadow:none; }
+  #more details:not([hidden]):first-child { border-top:0; }
+  #more details summary { padding:12px 0; }
+  #more details .inside { padding:4px 0 18px; }
+  #more > .inside { padding-bottom:4px; }
+  #outside { margin-top:22px; }
+  #assistant[hidden] + #outside { margin-top:0; }
+  .inside { padding:4px 18px 18px; }
+  .inside h3 { margin:22px 0 4px; }
+  .inside h3:first-child { margin-top:0; }
+  .voice { display:flex; align-items:center; gap:10px; padding:10px 0; border-top:1px solid var(--line); }
+  .voice:first-child { border-top:0; }
+  .voice p { flex:1; margin:0; }
+  .voice small { display:block; color:var(--soft); }
+  .voice .on { background:var(--lit); border:0; color:var(--ink); }
+
+  nav { position:fixed; left:0; right:0; bottom:0; padding:10px 16px 16px; background:linear-gradient(transparent, #000 35%); }
+  nav div { display:flex; max-width:560px; margin:0 auto; padding:7px; border-radius:34px; background:var(--gloss); box-shadow:inset 0 1px 0 rgba(255,255,255,.5), inset 0 0 0 1px #1d1d1d; }
+  nav button { flex:1; border:0; background:none; color:var(--soft); }
+  nav button[aria-selected=true] { background:var(--lit); color:var(--ink); }
+
+  .switch { flex:none; width:58px; min-height:34px; height:34px; padding:0; border-radius:17px; position:relative; }
+  .switch::after { content:""; position:absolute; top:4px; left:4px; width:24px; height:24px; border-radius:50%; background:#777; }
+  .switch[aria-checked=true] { background:var(--lit); border:0; }
+  .switch[aria-checked=true]::after { left:auto; right:5px; top:5px; background:var(--ink); }
+  .days { display:flex; gap:6px; margin:4px 0 14px; }
+  .days button { flex:1; min-height:44px; padding:0; border-radius:22px; }
+  .pick { display:flex; gap:8px; margin-bottom:14px; }
+  .pick button { flex:1; padding-left:4px; padding-right:4px; white-space:nowrap; }
+  .days button[aria-pressed=true], .pick button[aria-pressed=true] { background:var(--lit); border:0; color:var(--ink); }
+  input[type=time] { display:block; width:100%; margin-bottom:12px; padding:4px 14px; border:1px solid #333; border-radius:20px; background:#000; color:var(--text); font-family:Doto; font-weight:900; font-size:44px; color-scheme:dark; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div id="home" role="tabpanel">
+    <h1 id="name">Aura Call</h1>
+    <section id="setup">
+      <h2 id="status" role="status">Loading</h2>
+      <p id="detail" class="soft"></p>
+      <progress id="bar" max="100" hidden aria-label="Setup progress"></progress>
+      <p id="amount" class="soft" hidden></p>
+      <div id="buttons"></div>
+    </section>
+    <p id="error" class="error" role="alert" hidden></p>
+    <div id="ready" hidden>
+      <div id="line" class="status" role="status"><p id="lineText"></p><button id="lineButton" hidden></button></div>
+      <svg id="dial" viewBox="0 0 200 200" role="img">
+        <defs>
+          <linearGradient id="gloss" x2="0" y2="1"><stop stop-color="#1b1b1b"/><stop offset="1" stop-color="#070707"/></linearGradient>
+          <linearGradient id="edge" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".7"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+        </defs>
+        <circle class="face" cx="100" cy="100" r="99"/><circle class="edge" cx="100" cy="100" r="99"/>
+        <g id="ticks"></g><g id="hourHand"></g><g id="minuteHand"></g><circle class="hand" cx="100" cy="100" r="5"/>
+      </svg>
+      <section aria-label="Calendar" style="padding:8px 14px 12px">
+        <div class="month">
+          <h2 id="month" aria-live="polite"></h2>
+          <button id="before" aria-label="Month before"><svg viewBox="0 0 18 18"><circle cx="12" cy="3" r="1.7"/><circle cx="8.5" cy="6" r="1.7"/><circle cx="5" cy="9" r="1.7"/><circle cx="8.5" cy="12" r="1.7"/><circle cx="12" cy="15" r="1.7"/></svg></button>
+          <button id="after" aria-label="Next month"><svg viewBox="0 0 18 18"><circle cx="6" cy="3" r="1.7"/><circle cx="9.5" cy="6" r="1.7"/><circle cx="13" cy="9" r="1.7"/><circle cx="9.5" cy="12" r="1.7"/><circle cx="6" cy="15" r="1.7"/></svg></button>
+        </div>
+        <div id="dates"></div>
+      </section>
+      <button id="talk" class="talk" aria-label="Call Claude">
+        <span class="word" aria-hidden="true">Call Claude</span>
+        <span class="fill" aria-hidden="true">
+          <svg class="arrow" viewBox="0 0 30 30"><circle cx="5" cy="15" r="2.1"/><circle cx="10" cy="15" r="2.1"/><circle cx="15" cy="15" r="2.1"/><circle cx="20" cy="15" r="2.1"/><circle cx="25" cy="15" r="2.1"/><circle cx="15" cy="5" r="2.1"/><circle cx="20" cy="10" r="2.1"/><circle cx="20" cy="20" r="2.1"/><circle cx="15" cy="25" r="2.1"/></svg>
+          <svg class="phone" viewBox="-12 -12 24 24"><path d="M-9-9.5h3.8q1 0 1.3 1l1 3.3q.3 1-.5 1.7l-1.8 1.5q2.3 4.9 7.2 7.2l1.5-1.8q.7-.8 1.7-.5l3.3 1q1 .3 1 1.3v3.8q0 1.6-1.6 1.5C-2.6 9.8-9.8 2.6-10.5-7.900q-.1-1.600 1.500-1.600zM3-9.500a7.500 7.500 0 0 1 6.500 6.500M3-5a3.500 3.500 0 0 1 2.500 2.500"/></svg>
+        </span>
+      </button>
+      <section class="next" style="padding:12px 18px">
+        <div><div id="nextTime" class="dots time" hidden></div><p id="next" class="soft"></p></div>
+        <button id="nextButton" data-tab="alarms">Add alarm</button>
+      </section>
+    </div>
+  </div>
+
+  <div id="alarms" role="tabpanel" hidden>
+    <h1>Alarms</h1>
+    <section id="editor">
+      <label for="time">Time</label>
+      <input id="time" type="time" value="07:00">
+      <div class="pick" id="kind" role="group" aria-label="How it rings">
+        <button data-kind="wake">Wake me</button><button data-kind="call">Call</button><button data-kind="alarm">Alarm</button>
+      </div>
+      <p id="kindText" class="soft small"></p>
+      <div class="days" id="days" role="group" aria-label="Repeat on"></div>
+      <label for="lastDay" id="lastDayText"></label>
+      <input id="lastDay" type="date" style="margin-bottom:14px; color-scheme:dark">
+      <label for="labelText">What is it for? (optional)</label>
+      <input id="labelText" type="text" maxlength="80">
+      <p id="alarmError" class="error" role="alert" hidden style="margin-top:12px"></p>
+      <button id="saveAlarm" class="go" style="margin-top:14px">Add</button>
+      <button id="cancelEdit" class="wide" hidden>Cancel</button>
+    </section>
+    <section id="alarmList"></section>
+  </div>
+
+  <div id="settings" role="tabpanel" hidden>
+    <h1>Settings</h1>
+    <section id="needs" hidden>
+      <h2>Allow calls</h2>
+      <p id="needsText" class="soft"></p>
+      <button class="go" data-act="fix">Allow</button>
+    </section>
+    <section id="you">
+      <label for="caller">Name shown when Claude calls</label>
+      <input id="caller" type="text" maxlength="40" placeholder="Aura">
+      <label for="language" style="margin-top:14px">You speak</label>
+      <select id="language"></select>
+    </section>
+    <details name="settings" id="aboutBox">
+      <summary><span><b>What Claude knows</b><small id="aboutNow"></small></span></summary>
+      <div class="inside">
+        <h3>Notes about you</h3>
+        <p class="soft small">Kept in this app, and sent to Claude at the start of every talk.</p>
+        <textarea id="notes" aria-label="Notes about you" rows="8" maxlength="20000"></textarea>
+        <p id="notesMessage" class="soft small" role="status"></p>
+        <button id="saveNotes" class="go">Save</button>
+        <button data-act="openNotes" class="wide">Open a notes file</button>
+        <h3>Remembered from talks</h3>
+        <p id="noMemories" class="soft small">Nothing yet. Claude keeps what matters from your talks here.</p>
+        <div id="memories"></div>
+      </div>
+    </details>
+    <details name="settings" id="more">
+      <summary><span><b>More</b><small id="moreNow"></small></span></summary>
+      <div class="inside">
+        <details name="more" id="phoneBox" hidden>
+          <summary><span><b>Permissions</b><small>Still off on this phone</small></span></summary>
+          <div class="inside">
+            <div id="permissions"></div>
+          </div>
+        </details>
+        <details name="more" id="voiceBox">
+          <summary><span><b>Voice</b><small id="voiceNow"></small></span></summary>
+          <div class="inside">
+            <p class="soft small">Online voices sound more natural and start a little later. Without internet, a voice on the phone takes over.</p>
+            <div id="voices"></div>
+            <button id="moreVoices" class="wide" data-permission="voices">Get voices</button>
+            <div id="omega" style="margin-top:22px" hidden>
+              <h3>Omega, a voice made on this phone</h3>
+              <p id="omegaText" class="soft small" role="status"></p>
+              <progress id="omegaBar" max="100" hidden aria-label="Omega download"></progress>
+              <button id="omegaGo" class="wide"></button>
+              <button id="omegaRemove" data-act="removeOmega" class="wide" data-sure="Remove Omega?">Remove Omega</button>
+            </div>
+            <div id="understanding" style="margin-top:22px" hidden>
+              <h3>How your words are understood</h3>
+              <p class="soft small">On this phone, your voice stays here. The phone's speech service may send it to its maker, which is usually Google. Say one sentence to see which of them understands you better.</p>
+              <div id="understandingRows"></div>
+              <p id="understandingMessage" class="soft small" role="status"></p>
+              <button data-act="compare" class="wide">Say a sentence</button>
+            </div>
+          </div>
+        </details>
+        <details name="more" id="chatBox">
+          <summary><span><b>Main chat</b><small id="chatNow"></small></span></summary>
+          <div class="inside">
+            <p class="soft small">Say on a call what needs doing, and Claude passes it on to this chat. Paying, deleting, publishing and messaging others still need your yes there.</p>
+            <label for="chatId">Link or id of the chat</label>
+            <input id="chatId" type="text" autocomplete="off" placeholder="session_">
+            <p id="chatError" class="error" role="alert" hidden style="margin-top:10px"></p>
+            <p class="soft small" style="margin-top:12px">Connecting turns on Claude Code's Remote Control with your own sign-in. Requests are then stored on Anthropic's servers, and this phone shows up in your list of chats. Answers come back encrypted over the ring address.</p>
+            <button id="saveChat" class="go">Connect</button>
+            <div id="chatOn" hidden>
+              <p id="chatState" role="status" style="margin-top:14px"></p>
+              <p id="chatProblem" class="error" role="alert" hidden></p>
+              <button data-act="testMainChat" class="wide">Send a test</button>
+              <div id="chatLists"></div>
+              <button id="dropChat" class="wide" data-sure="Disconnect and delete what waits here?" data-act="dropMainChat">Disconnect</button>
+            </div>
+          </div>
+        </details>
+        <details name="more" id="buttonBox">
+          <summary><span><b>Buttons</b><small>Power button, headset, scooter</small></span></summary>
+          <div class="inside">
+            <div id="assistant" hidden>
+              <h3>Call with the power button</h3>
+              <p id="assistantText" class="soft small" role="status"></p>
+              <button id="assistantGo" data-act="chooseAssistant" class="wide">Choose the assistant</button>
+            </div>
+            <div id="outside" hidden>
+              <h3>Answer with a button</h3>
+              <p class="soft small">The button of a Bluetooth headset, car or scooter can answer Claude. If yours only answers phone calls, turn this on. Claude then rings in your phone app, except for calls you set yourself.</p>
+              <div class="row"><span id="ringLabel">Ring like a phone call</span><button id="ringInPhoneApp" class="switch" role="switch" aria-labelledby="ringLabel"></button></div>
+              <div id="accountOff" hidden>
+                <p class="small" style="margin-top:12px">One step is left: switch on Aura Call under calling accounts. Until then, calls ring as before.</p>
+                <button data-act="openAccounts" class="wide">Open calling accounts</button>
+              </div>
+            </div>
+          </div>
+        </details>
+        <details name="more" id="addressBox">
+          <summary><span><b>Ring address</b><small>Lets another chat ring this phone</small></span></summary>
+          <div class="inside">
+            <p class="soft small">With this address, Claude in another chat can ring this phone or add an alarm. Give it to nobody else. A new address switches the old one off.</p>
+            <button data-act="copyAddress" class="wide copy">Copy ring address</button>
+            <button data-act="newAddress" class="wide" data-sure="Make a new address?">Make a new address</button>
+          </div>
+        </details>
+        <details name="more" id="helpBox">
+          <summary><span><b>Update and help</b><small>Update file, test report, sign out</small></span></summary>
+          <div class="inside">
+            <button data-act="pickUpdate" class="wide">Open an update file</button>
+            <p id="updateMessage" class="soft small" role="status" style="margin:8px 0 0"></p>
+            <button data-act="copyReport" class="wide copy">Copy test report</button>
+            <p class="soft small" style="margin:8px 0 0">The report has phone details, times and errors, and nothing personal.</p>
+            <button data-act="signOut" class="wide" data-sure="Sign out of Claude?">Sign out</button>
+          </div>
+        </details>
+      </div>
+    </details>
+  </div>
+</main>
+<nav><div role="tablist">
+  <button role="tab" data-tab="home">Home</button><button role="tab" data-tab="alarms">Alarms</button><button role="tab" data-tab="settings">Settings</button>
+</div></nav>
+<script>
+const $ = id => document.getElementById(id);
+const act = (name, value) => Aura.act(name, value === undefined ? "" : String(value));
+const PHASES = {
+  NEW: { title: "Ready to set up", detail: "Setup downloads about 200 MB, once. Wi‑Fi is best. Keep the app open until it finishes.", button: ["Set up", "setUp"] },
+  SETTING_UP: { title: "Setting up", button: ["Stop setup", "stop", true] },
+  SETUP_STOPPED: { title: "Setup stopped", detail: "Nothing is lost. Setup continues from where it stopped.", button: ["Continue setup", "setUp"] },
+  STARTING: { title: "Starting", detail: "This takes a moment." },
+  SIGNED_OUT: { title: "Sign in to Claude", detail: "Anthropic's sign-in page opens in your browser. Use your own Claude account with a paid plan. This app never sees your password or your sign-in.", button: ["Open sign-in page", "signIn"] },
+  SIGNING_IN: { title: "Waiting for sign-in", detail: "Finish in the browser. When the page says you are signed in, come back here.", button: ["Cancel sign-in", "cancelSignIn", true] },
+  READY: { title: "Ready" },
+  ANSWERING: { title: "Answering" },
+  STOPPED: { title: "Aura Call stopped", detail: "Your setup and sign-in are still on this phone.", button: ["Restart", "restart"] }
+};
+const DAYS = [["mon", "M", "Monday"], ["tue", "T", "Tuesday"], ["wed", "W", "Wednesday"], ["thu", "T", "Thursday"], ["fri", "F", "Friday"], ["sat", "S", "Saturday"], ["sun", "S", "Sunday"]];
+const LANGUAGES = [["en-IN", "English (India)"], ["en-US", "English (United States)"], ["en-GB", "English (United Kingdom)"], ["hi-IN", "Hindi, with English words"], ["bn-IN", "Bengali"], ["gu-IN", "Gujarati"], ["kn-IN", "Kannada"], ["ml-IN", "Malayalam"], ["mr-IN", "Marathi"], ["pa-IN", "Punjabi"], ["ta-IN", "Tamil"], ["te-IN", "Telugu"], ["ur-PK", "Urdu"], ["ar-SA", "Arabic"], ["zh-CN", "Chinese"], ["fr-FR", "French"], ["de-DE", "German"], ["id-ID", "Indonesian"], ["it-IT", "Italian"], ["ja-JP", "Japanese"], ["ko-KR", "Korean"], ["pt-BR", "Portuguese (Brazil)"], ["ru-RU", "Russian"], ["es-ES", "Spanish"], ["es-MX", "Spanish (Mexico)"], ["tr-TR", "Turkish"], ["vi-VN", "Vietnamese"]];
+const openGroups = new Set();
+let firstDay = "", shownButton = null, shownMonth = "", monthsAhead = 0, shownPermissions = "", shownAlarms = "", shownVoices = "", shownUnderstanding = "", shownMemories = "", shownChat = "", shownChatId = "", notesTouched = false, notesLoaded = "", lineAct = null, editing = "", kind = "wake", days = new Set();
+
+function text(id, value) {
+  const node = $(id);
+  if (node.textContent !== value) node.textContent = value;
+  node.hidden = !value;
+}
+function make(tag, content, className) {
+  const node = document.createElement(tag);
+  if (content !== undefined) node.textContent = content;
+  if (className) node.className = className;
+  return node;
+}
+const megabytes = bytes => Math.round(bytes / 1e6) + " MB";
+
+function openTab(name) {
+  for (const id of ["home", "alarms", "settings"]) $(id).hidden = id !== name;
+  document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
+  scrollTo(0, 0);
+}
+
+function draw() {
+  const s = JSON.parse(Aura.state());
+  const phase = PHASES[s.phase];
+  const blocked = s.problem && (s.phase === "NEW" || s.phase === "SETUP_STOPPED");
+  const settingUp = s.phase === "SETTING_UP";
+  const running = s.phase === "READY" || s.phase === "ANSWERING";
+
+  $("setup").hidden = running;
+  $("ready").hidden = !running;
+  $("name").hidden = running;
+  text("status", blocked ? "Not possible on this phone right now" : phase.title);
+  text("detail", blocked ? s.problem : settingUp ? "Step " + s.step + " of " + s.steps + ": " + s.stepTitle : phase.detail || "");
+  text("error", s.error);
+  $("bar").hidden = !settingUp;
+  text("amount", settingUp && s.done > 0 ? megabytes(s.done) + (s.total > 0 ? " of " + megabytes(s.total) : "") : "");
+  if (s.total > 0) $("bar").value = 100 * s.done / s.total; else $("bar").removeAttribute("value");
+
+  const wanted = blocked ? null : phase.button || null;
+  if (wanted !== shownButton) {
+    shownButton = wanted;
+    $("buttons").textContent = "";
+    if (wanted) {
+      const button = make("button", wanted[0], wanted[2] ? "wide" : "go");
+      button.onclick = () => { button.disabled = true; act(wanted[1]); setTimeout(() => { button.disabled = false; }, 3000); };
+      $("buttons").append(button);
+    }
+  }
+
+  const missing = s.permissions.filter(p => p.needed && !p.on);
+  drawLine(s, missing);
+  $("needs").hidden = !missing.length;
+  $("needsText").textContent = missing.length ? missing[0].title + ". " + missing[0].why + (missing.length > 1 ? " (1 of " + missing.length + ")" : "") : "";
+  const upcoming = s.alarms.find(a => a.on && s.next === a.when);
+  $("nextTime").hidden = !upcoming;
+  if (upcoming && $("nextTime").getAttribute("aria-label") !== upcoming.time) $("nextTime").replaceChildren(...clock($("nextTime"), upcoming.time));
+  $("next").textContent = upcoming ? kindName(upcoming) + ", " + day(upcoming) : "No alarm set";
+  $("nextButton").textContent = upcoming ? "Alarms" : "Add alarm";
+  text("updateMessage", s.updateMessage);
+  const voice = s.voices.find(v => v.on);
+  $("voiceNow").textContent = voice ? voice.title : "How Claude sounds";
+  $("moreNow").textContent = s.mainChat.problem ? "Main chat needs a look" : "Voice, main chat, buttons, update";
+  drawVoices(s.voices);
+  drawOmega(s.omega);
+  drawUnderstanding(s.understanding);
+  drawKnowledge(s);
+  drawChat(s.mainChat);
+
+  for (const [id, value] of [["caller", s.caller === "Aura" ? "" : s.caller], ["language", s.language]]) {
+    if (document.activeElement !== $(id) && $(id).value !== value) {
+      if (id === "language" && !LANGUAGES.some(l => l[0] === value)) {
+        LANGUAGES.push([value, value]);
+        $(id).append(new Option(value, value));
+      }
+      $(id).value = value;
+    }
+  }
+  drawPermissions(s.permissions);
+  $("phoneBox").hidden = s.permissions.every(p => p.on);
+  $("buttonBox").hidden = !s.telephone.there && !s.assistant.there;
+  $("outside").hidden = !s.telephone.there;
+  $("ringInPhoneApp").setAttribute("aria-checked", s.telephone.on);
+  $("assistant").hidden = !s.assistant.there;
+  text("assistantText", s.assistant.on
+    ? "Hold the power button to talk to Claude, also over the lock screen. Aura Call does not read what is on your screen."
+    : "Holding the power button can call Claude. Choose Aura Call as the digital assistant on the next page. It takes the place of the one you have now.");
+  $("accountOff").hidden = !s.telephone.on || s.telephone.allowed;
+  drawAlarms(s.alarms);
+  drawMonth(s.alarms);
+}
+
+/** One line at the top: what matters most right now, with at most one button. */
+function drawLine(s, missing) {
+  let words = "Ready. Claude can call you.", label = "", go = null;
+  if (s.updateReady) [words, label, go] = ["An update is ready.", "Restart", () => act("useUpdate")];
+  else if (!s.languageChosen) [words, label, go] = ["Which language do you speak?", "Choose", () => { openTab("settings"); $("language").focus(); }];
+  else if (missing.length) [words, label, go] = [missing[0].lack, "Fix", () => act("fix")];
+  else if (!s.connected) words = "Connecting. Alarms ring anyway.";
+  else if (!s.hasNotes) [words, label, go] = ["Ready. Claude has no notes about you yet.", "Add notes", () => { openTab("settings"); $("aboutBox").open = true; $("aboutBox").scrollIntoView(); }];
+  $("line").hidden = words === "Ready. Claude can call you.";
+  $("lineText").textContent = words;
+  $("line").className = "status" + (go && label !== "Add notes" ? " fix" : s.connected ? " good" : "");
+  $("lineButton").hidden = !go;
+  $("lineButton").textContent = label;
+  lineAct = go;
+}
+
+function clock(node, time) {
+  node.setAttribute("aria-label", time);
+  return [time.slice(0, 2), make("span", undefined, "colon"), time.slice(3)];
+}
+const kindName = a => a.wakes ? "Wake-up call" : a.kind === "call" ? "Call" : "Alarm";
+const day = a => a.when.replace(", " + a.time, "").replace(a.time + " ", "");
+
+function drawVoices(list) {
+  const key = JSON.stringify(list);
+  if (key === shownVoices) return;
+  shownVoices = key;
+  const box = $("voices");
+  $("moreVoices").hidden = list.length > 1;
+  box.textContent = "";
+  if (!list.length) box.append(make("p", "The phone has no voice for this language yet. Get one below.", "soft small"));
+  for (const v of list) {
+    const row = make("div", undefined, "voice");
+    const name = make("p", v.title);
+    name.append(make("small", v.online ? "Online" : "On this phone"));
+    const play = make("button", "Play");
+    play.setAttribute("aria-label", "Play " + v.title);
+    play.onclick = () => act("playVoice", v.id);
+    const use = make("button", v.on ? "In use" : "Use", v.on ? "on" : "");
+    use.setAttribute("aria-label", (v.on ? "In use: " : "Use ") + v.title);
+    use.onclick = () => act("voice", v.id);
+    row.append(name, play, use);
+    box.append(row);
+  }
+}
+
+const pace = percent => "This phone makes 10 seconds of speech in " + (percent / 10).toFixed(1) + " seconds.";
+
+/** The voice that the phone makes itself: get it, wait for it, or remove it. */
+function drawOmega(o) {
+  $("omega").hidden = !o.possible;
+  const size = o.done > 0 && o.step === "Downloading" ? ". " + megabytes(o.done) + (o.total > 0 ? " of " + megabytes(o.total) : "") : "";
+  let words = "A Hindi voice that needs no internet. It downloads 380 MB once. Then the app measures if this phone makes it fast enough for a call, and removes it if not. Wi‑Fi is best.";
+  let label = "Get Omega", go = "getOmega";
+  if (o.running) [words, label, go] = [(o.step || "Starting") + size + ". Keep the app open.", "Stop", "stopOmega"];
+  else if (o.ready) [words, label, go] = [pace(o.percent) + " If it falls behind during a call, a voice of the phone takes over.", "", ""];
+  else if (o.error) [words, label] = ["Not finished. " + o.error, "Try again"];
+  else if (o.tooSlow) [words, label] = ["Too slow for a call. " + pace(o.tooSlow) + " Omega was removed.", "Measure again"];
+  text("omegaText", words);
+  $("omegaBar").hidden = !o.running;
+  if (o.total > 0) $("omegaBar").value = 100 * o.done / o.total; else $("omegaBar").removeAttribute("value");
+  text("omegaGo", label);
+  $("omegaGo").onclick = () => act(go);
+  $("omegaRemove").hidden = o.running || !(o.ready || o.error);
+}
+
+function drawUnderstanding(u) {
+  $("understanding").hidden = !u.possible;
+  text("understandingMessage", u.message);
+  const key = JSON.stringify(u);
+  if (key === shownUnderstanding) return;
+  shownUnderstanding = key;
+  $("understandingRows").textContent = "";
+  for (const [title, words, on, value] of [["On this phone", u.phone, u.onPhone, "yes"], ["The phone's speech service", u.service, !u.onPhone, "no"]]) {
+    const row = make("div", undefined, "voice");
+    const name = make("p", title);
+    if (words) name.append(make("small", words));
+    const use = make("button", on ? "In use" : "Use", on ? "on" : "");
+    use.setAttribute("aria-label", (on ? "In use: " : "Use: ") + title);
+    use.onclick = () => act("wordsStayOnPhone", value);
+    row.append(name, use);
+    $("understandingRows").append(row);
+  }
+}
+
+function drawKnowledge(s) {
+  const count = s.memories.length;
+  $("aboutNow").textContent = (s.hasNotes ? "Your notes" : "No notes yet") + (count ? ", " + count + " remembered" : "");
+  text("notesMessage", s.notesMessage);
+  const stamp = s.hasNotes + s.notesMessage;
+  if (!notesTouched && stamp !== notesLoaded) { notesLoaded = stamp; $("notes").value = Aura.notes(); }
+  const key = JSON.stringify(s.memories);
+  if (key === shownMemories) return;
+  shownMemories = key;
+  $("noMemories").hidden = count > 0;
+  $("memories").textContent = "";
+  for (const m of [...s.memories].reverse()) {
+    const row = make("div", undefined, "voice");
+    const words = make("p", m.text);
+    words.append(make("small", m.date));
+    const forget = make("button", "Forget");
+    forget.setAttribute("aria-label", "Forget: " + m.text);
+    forget.onclick = () => act("forget", m.id);
+    row.append(words, forget);
+    $("memories").append(row);
+  }
+}
+
+/** The chat that gets the requests from calls, what waits for it, and what it answered. */
+function drawChat(c) {
+  const state = c.connected ? "Connected" : c.connecting ? "Connecting" : "Ready";
+  $("chatNow").textContent = !c.chat ? "Not connected" : c.problem ? "Needs a look" : state;
+  $("chatOn").hidden = !c.chat;
+  $("saveChat").textContent = c.chat ? "Use this chat" : "Connect";
+  if (c.chat !== shownChatId) $("chatId").value = shownChatId = c.chat;
+  text("chatState", state + ".");
+  text("chatProblem", c.problem);
+  const key = JSON.stringify([c.requests, c.news]);
+  if (key === shownChat) return;
+  shownChat = key;
+  $("chatLists").textContent = "";
+  for (const [title, items, remove] of [["Waiting to be sent", c.requests, "deleteRequest"], ["Answers for the next call", c.news, "deleteNews"]]) {
+    if (!items.length) continue;
+    $("chatLists").append(make("h3", title));
+    for (const item of items) {
+      const row = make("div", undefined, "voice");
+      const words = make("p", item.text);
+      words.append(make("small", item.when));
+      const button = make("button", "Delete");
+      button.setAttribute("aria-label", "Delete: " + item.text);
+      button.onclick = () => act(remove, item.id);
+      row.append(words, button);
+      $("chatLists").append(row);
+    }
+  }
+}
+
+function drawPermissions(list) {
+  const key = JSON.stringify(list);
+  if (key === shownPermissions) return;
+  shownPermissions = key;
+  $("permissions").textContent = "";
+  for (const p of list.filter(p => !p.on)) {
+    const item = make("div", undefined, "item");
+    const row = make("div", undefined, "row");
+    row.append(make("h3", p.title + (p.needed ? "" : " (optional)")));
+    const button = make("button", "Turn on");
+    button.setAttribute("aria-label", "Turn on " + p.title);
+    button.onclick = () => act("permission", p.key);
+    row.append(button);
+    item.append(row, make("p", p.why, "soft small"));
+    if (p.key === "overlay") {
+      const info = make("button", "Open the app's info page", "wide");
+      info.onclick = () => act("permission", "info");
+      item.append(info);
+    }
+    $("permissions").append(item);
+  }
+}
+
+/** The large time and a switch. */
+function alarmRow(time, on, turn) {
+  const row = make("div", undefined, "row");
+  const face = make("div", undefined, "dots time");
+  face.append(...clock(face, time));
+  const toggle = make("button", undefined, "switch");
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-checked", on);
+  toggle.setAttribute("aria-label", time + " on or off");
+  toggle.onclick = turn;
+  row.append(face, toggle);
+  return row;
+}
+
+/** Change and delete. */
+function alarmTools(a) {
+  const tools = make("div", undefined, "row");
+  tools.style.marginTop = "10px";
+  const change = make("button", "Change");
+  change.onclick = () => edit(a);
+  const remove = make("button", "Delete");
+  remove.style.flex = "1";
+  remove.onclick = () => act("deleteAlarm", a.id);
+  tools.append(change, remove);
+  return tools;
+}
+
+/** Alarms for single days that are otherwise alike share one line, which opens to its days. */
+function drawAlarms(list) {
+  const today = new Date(), now = iso(today) + two(today.getHours()) + ":" + two(today.getMinutes());
+  const key = JSON.stringify([list, list.filter(a => a.date && a.date + a.time > now).length]);
+  if (key === shownAlarms) return;
+  shownAlarms = key;
+  const box = $("alarmList");
+  box.textContent = "";
+  box.hidden = !list.length;
+  const groups = new Map();
+  for (const a of [...list].sort((x, y) => (x.time + x.date).localeCompare(y.time + y.date))) {
+    const alike = a.days.length ? a.id : JSON.stringify([a.time, a.kind, a.wakes, a.label]);
+    if (groups.has(alike)) groups.get(alike).push(a); else groups.set(alike, [a]);
+  }
+  for (const [alike, group] of groups) {
+    const a = group[0], label = a.label ? ": " + a.label : "", on = group.some(one => one.on);
+    const item = make("div", undefined, "item" + (on ? "" : " off"));
+    if (group.length === 1) {
+      item.append(alarmRow(a.time, on, () => act(on ? "alarmOff" : "alarmOn", a.id)), make("p", kindName(a) + ", " + day(a) + label, "soft"), alarmTools(a));
+      box.append(item);
+      continue;
+    }
+    // Switching on leaves out the days that are over, or they would move to a new day.
+    const ahead = group.filter(one => one.date + one.time > now);
+    const row = alarmRow(a.time, on, () => (on ? group.filter(one => one.on) : ahead).forEach(one => act(on ? "alarmOff" : "alarmOn", one.id)));
+    row.lastChild.disabled = !on && !ahead.length;
+    const more = make("details");
+    more.open = openGroups.has(alike);
+    more.ontoggle = () => { if (more.open) openGroups.add(alike); else openGroups.delete(alike); };
+    more.append(make("summary", "The days"));
+    for (const one of group) {
+      const line = make("div", undefined, "item row" + (one.on ? "" : " off"));
+      const toggle = make("button", undefined, "switch");
+      toggle.setAttribute("role", "switch");
+      toggle.setAttribute("aria-checked", one.on);
+      toggle.setAttribute("aria-label", day(one) + " on or off");
+      toggle.onclick = () => act(one.on ? "alarmOff" : "alarmOn", one.id);
+      const remove = make("button", "Delete");
+      remove.setAttribute("aria-label", "Delete " + day(one));
+      remove.onclick = () => act("deleteAlarm", one.id);
+      line.append(make("p", day(one)), remove, toggle);
+      more.append(line);
+    }
+    const removeAll = make("button", "Delete all " + group.length, "wide");
+    removeAll.onclick = () => {
+      if (removeAll.dataset.asked) { group.forEach(one => act("deleteAlarm", one.id)); return; }
+      removeAll.dataset.asked = "yes";
+      removeAll.textContent = "Delete all " + group.length + " days?";
+    };
+    more.append(removeAll);
+    item.append(row, make("p", kindName(a) + " on " + group.length + " days, " + day(a) + " to " + day(group[group.length - 1]) + label, "soft"), more);
+    box.append(item);
+  }
+}
+
+/** A round clock made of dots. The hands are rows of dots, and the green dot is the second. */
+function dot(group, x, y, size, name) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+  for (const [key, value] of [["cx", x], ["cy", y], ["r", size], ["class", name]]) node.setAttribute(key, value);
+  $(group).append(node);
+}
+function drawDial() {
+  const now = new Date(), minutes = now.getMinutes() + now.getSeconds() / 60;
+  [...$("ticks").children].forEach((tick, i) => tick.classList.toggle("now", i === now.getSeconds()));
+  $("minuteHand").setAttribute("transform", "rotate(" + minutes * 6 + " 100 100)");
+  $("hourHand").setAttribute("transform", "rotate(" + (now.getHours() % 12 + minutes / 60) * 30 + " 100 100)");
+  $("dial").setAttribute("aria-label", "Clock, " + two(now.getHours()) + ":" + two(now.getMinutes()));
+}
+const two = number => String(number).padStart(2, "0");
+const iso = date => date.getFullYear() + "-" + two(date.getMonth() + 1) + "-" + two(date.getDate());
+
+/** One month. A green dot marks a day on which an alarm rings. */
+function drawMonth(alarms) {
+  const today = new Date(), first = new Date(today.getFullYear(), today.getMonth() + monthsAhead, 1);
+  const on = alarms.filter(a => a.on);
+  const clock = two(today.getHours()) + ":" + two(today.getMinutes());
+  const key = JSON.stringify([iso(today), monthsAhead, on.filter(a => a.time > clock).length, on.map(a => [a.time, a.date, a.days, a.from, a.until])]);
+  if (key === shownMonth) return;
+  shownMonth = key;
+  $("month").textContent = first.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+  $("dates").textContent = "";
+  for (const [, letter] of DAYS) {
+    const name = make("span", letter, "name");
+    name.setAttribute("aria-hidden", "true");
+    $("dates").append(name);
+  }
+  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  for (let i = 1; i <= last; i++) {
+    const date = new Date(first.getFullYear(), first.getMonth(), i), weekday = (date.getDay() + 6) % 7;
+    const past = iso(date) < iso(today), isToday = iso(date) === iso(today);
+    const rings = !past && on.some(a => (!isToday || a.time > clock) && (a.days.length ? a.days.includes(DAYS[weekday][0]) && (!a.from || a.from <= iso(date)) && (!a.until || a.until >= iso(date)) : a.date === iso(date)));
+    const cell = make("span", i, (past ? "past" : isToday ? "today" : "") + (rings ? " rings" : ""));
+    if (i === 1) cell.style.gridColumnStart = weekday + 1;
+    if (isToday) cell.setAttribute("aria-current", "date");
+    if (rings) cell.setAttribute("aria-label", i + ", alarm set");
+    $("dates").append(cell);
+  }
+}
+
+function drawEditor() {
+  document.querySelectorAll("#kind button").forEach(b => b.setAttribute("aria-pressed", b.dataset.kind === kind));
+  document.querySelectorAll("#days button").forEach(b => b.setAttribute("aria-pressed", days.has(b.dataset.day)));
+  $("kindText").textContent = kind === "wake"
+    ? "Claude calls and talks with you until you are up. A declined or missed call comes back."
+    : kind === "call" ? "Claude calls and says what it is for. A declined or missed call comes back."
+    : "Rings like an alarm clock, even when the phone is on silent.";
+  $("lastDayText").textContent = days.size ? "Until which day? (optional)" : "On which day? (optional)";
+  $("lastDay").min = iso(new Date());
+  $("saveAlarm").textContent = editing ? "Save" : "Add";
+  $("cancelEdit").hidden = !editing;
+}
+
+function edit(a) {
+  editing = a.id;
+  $("time").value = a.time;
+  kind = a.wakes ? "wake" : a.kind;
+  days = new Set(a.days);
+  firstDay = a.from;
+  // A day that is over would only be refused.
+  const last = a.days.length ? a.until : a.date;
+  $("lastDay").value = last >= iso(new Date()) ? last : "";
+  $("labelText").value = a.label;
+  drawEditor();
+  scrollTo(0, 0);
+}
+
+function clearEditor() {
+  editing = "";
+  days = new Set();
+  firstDay = "";
+  $("lastDay").value = "";
+  $("labelText").value = "";
+  text("alarmError", "");
+  drawEditor();
+}
+
+for (let i = 0; i < 60; i++) {
+  const angle = i * Math.PI / 30;
+  dot("ticks", 100 + 88 * Math.sin(angle), 100 - 88 * Math.cos(angle), i % 5 ? 1.5 : 2.8, i % 5 ? "tick" : "tick hour");
+}
+for (let y = 12; y <= 46; y += 8.5) dot("hourHand", 100, 100 - y, 3.7, "hand");
+for (let y = 11; y <= 74; y += 7) dot("minuteHand", 100, 100 - y, 2.2, "hand");
+for (const [day, letter, name] of DAYS) {
+  const button = make("button", letter);
+  button.dataset.day = day;
+  button.setAttribute("aria-label", name);
+  button.onclick = () => { days.has(day) ? days.delete(day) : days.add(day); drawEditor(); };
+  $("days").append(button);
+}
+for (const [tag, name] of LANGUAGES) $("language").append(new Option(name, tag));
+document.querySelectorAll("#kind button").forEach(b => { b.onclick = () => { kind = b.dataset.kind; drawEditor(); }; });
+document.querySelectorAll("[data-tab]").forEach(b => { b.onclick = () => openTab(b.dataset.tab); });
+document.querySelectorAll("[data-permission]").forEach(b => { b.onclick = () => act("permission", b.dataset.permission); });
+document.querySelectorAll("[data-act]").forEach(b => {
+  const title = b.textContent;
+  let sure = false;
+  const back = () => { b.textContent = title; sure = false; };
+  b.onclick = () => {
+    if (b.dataset.sure && !sure) { sure = true; b.textContent = b.dataset.sure; setTimeout(() => { if (sure) back(); }, 4000); return; }
+    act(b.dataset.act);
+    back();
+    if (b.classList.contains("copy")) { b.textContent = "Copied"; setTimeout(back, 2000); }
+  };
+});
+$("saveAlarm").onclick = () => {
+  const problem = Aura.act("saveAlarm", JSON.stringify({ id: editing, time: $("time").value, kind: kind === "alarm" ? "alarm" : "call", wake: kind === "wake", days: [...days],
+    ...(days.size ? { from: firstDay, until: $("lastDay").value } : { date: $("lastDay").value }), label: $("labelText").value }));
+  if (problem) text("alarmError", problem); else clearEditor();
+  draw();
+};
+$("cancelEdit").onclick = clearEditor;
+$("caller").onchange = () => act("caller", $("caller").value);
+$("language").onchange = () => act("language", $("language").value);
+$("saveChat").onclick = () => { text("chatError", $("chatId").value.trim() ? Aura.act("mainChat", $("chatId").value) : "Paste the link or the id first."); $("chatId").blur(); draw(); };
+$("before").onclick = () => { monthsAhead--; draw(); };
+$("after").onclick = () => { monthsAhead++; draw(); };
+$("lineButton").onclick = () => { if (lineAct) lineAct(); };
+$("notes").oninput = () => { notesTouched = true; };
+$("saveNotes").onclick = () => {
+  const problem = Aura.act("saveNotes", $("notes").value);
+  if (problem) { $("notesMessage").hidden = false; $("notesMessage").textContent = problem; return; }
+  notesTouched = false;
+  $("saveNotes").textContent = "Saved";
+  setTimeout(() => { $("saveNotes").textContent = "Save"; }, 2000);
+};
+document.querySelector('[data-act="openNotes"]').addEventListener("click", () => { notesTouched = false; notesLoaded = ""; });
+$("ringInPhoneApp").onclick = () => act("ringInPhoneApp", $("ringInPhoneApp").getAttribute("aria-checked") === "true" ? "no" : "yes");
+$("voiceBox").ontoggle = () => { if ($("voiceBox").open) act("listVoices"); };
+$("talk").onclick = () => {
+  $("talk").classList.add("on");
+  setTimeout(() => act("talk"), 350);
+  setTimeout(() => $("talk").classList.remove("on"), 2500);
+};
+drawEditor();
+openTab("home");
+draw();
+setInterval(draw, 700);
+drawDial();
+setInterval(drawDial, 250);
+setInterval(() => { if ($("voiceBox").open && $("more").open && !$("settings").hidden) act("listVoices"); }, 1500);
+</script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+# Keys and passwords
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+password
+signing/
+private/
+.aura-call/
+
+# Ring address and other settings of one person
+ring-address*
+.env*
+*.local
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Results
+out/
+build/
+libs/
+*.apk
+*.idsig
+*.aura
+__pycache__/
