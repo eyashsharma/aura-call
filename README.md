@@ -1,5 +1,7 @@
 # Aura Call
 
+<img src="docs/icon.png" width="96" alt="The Aura Call icon: a phone made of green dots on black">
+
 **An Android app through which Claude calls you.** You pick up and talk, in your own
 language. It is also an alarm clock that you can set by talking.
 
