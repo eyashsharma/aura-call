@@ -64,7 +64,7 @@ The first takes about a minute and makes `out/aura-call.apk` for the phone, abou
 If the app is on the phone already and only `app/src/app/auracall/engine`, `app/src/app/auracall/core` or `app/engine` changed since then, no new install is needed. They put `out/update.aura` on the phone and open it in the app: Settings, More, Update and help, Open an update file, and then Restart on the Home page. For everything else, install the APK over the app.
 
 - **With a cable:** they turn on USB debugging (Settings, About phone, tap Build number seven times, then Developer options) and allow this computer on the phone. `adb devices` shows the phone, and `adb install -r out/aura-call.apk` installs. `adb` is the package `adb` on Ubuntu. Afterwards they can turn USB debugging off again.
-- **Without a cable:** they send themselves `out/aura-call.apk`, by a cloud drive or a file transfer, and open it on the phone. In a session on the web, send the file in the chat if you have a tool for that. Android asks whether that app may install unknown apps. They allow it, install, and can switch it off again.
+- **Without a cable:** they send themselves `out/aura-call.apk`, by a cloud drive or a file transfer, and open it on the phone. In a session on the web, send the file in the chat if you have a tool for that. Android asks whether that app may install unknown apps. They allow it, install, and can switch it off again. If the phone saved the file with the ending `.bin`, they rename it to end in `.apk` first.
 
 Google Play Protect may warn, because it does not know the maker of this app. That is expected, as they are the maker. They decide. Do not tell them to turn Play Protect off.
 

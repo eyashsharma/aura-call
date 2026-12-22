@@ -24,6 +24,12 @@ own. Claude does the work on the computer and tells you what to do, one step at 
 2. Open its folder in [Claude Code](https://code.claude.com/docs/en/overview).
 3. Say: **set up**
 
+Or paste this line into Claude Code, and it gets the repository too:
+
+    Set up Aura Call from https://github.com/eyashsharma/aura-call for me, step by step.
+
+Both ways need Claude Code, because an ordinary chat cannot build the app.
+
 The skill in `.claude/skills/setup` checks your computer, installs what is missing if
 you agree, makes your key, builds the app, gets it onto your phone and goes through
 the phone with you. On your first call, Claude explains what is still open there. Later,

@@ -21,6 +21,7 @@ Read the message, find it here, and try the smallest step first. Do not guess. I
 | --- | --- |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, "App not installed", "conflicts with an existing package" | The installed app has another key. Look for the key it was built with. Without it, the only way is to uninstall the app, which deletes its alarms, notes and sign-in. Say that first and wait for their yes. |
 | `INSTALL_FAILED_NO_MATCHING_ABIS`, or "This phone cannot run Claude Code" | The phone has no 64-bit ARM processor or less than 4 GB of memory. There is no way around it. |
+| The downloaded file ends in `.bin` and does not open | Some phones save an APK from a chat that way. Rename it in the phone's file app so that it ends in `.apk`, then open it. |
 | `unauthorized` in `adb devices` | Unlock the phone and allow this computer. If nothing shows, unplug the cable and plug it in again. |
 | Play Protect stops the install | It does not know the maker. "More details" may offer to install anyway. That is their decision. |
 | "No update." after opening `update.aura` | The file is damaged, not newer, or signed with another key. The line in the app says which. |
