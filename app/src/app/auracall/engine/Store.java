@@ -111,6 +111,15 @@ final class Store {
         if (!recordingsWorked()) saved.edit().putLong("recordings", WORKED).apply();
     }
 
+    /** Whether the phone's speech recognition gives the first words while the person still talks. */
+    boolean wordsComeEarly() {
+        return saved.getBoolean("wordsComeEarly", false);
+    }
+
+    void setWordsComeEarly() {
+        if (!wordsComeEarly()) saved.edit().putBoolean("wordsComeEarly", true).apply();
+    }
+
     void setRecordingsFail() {
         saved.edit().putInt("recordingsFailed", recordingsFailed() + 1)
                 .putLong("recordingsFailedAt", System.currentTimeMillis()).apply();
@@ -165,6 +174,15 @@ final class Store {
     /** The id of the chat that gets the requests from calls, or an empty string. */
     String mainChat() {
         return saved.getString("mainChat", "");
+    }
+
+    /** The last main chat of which the user has heard that it is over. */
+    String overChat() {
+        return saved.getString("overChat", "");
+    }
+
+    void setOverChat(String id) {
+        saved.edit().putString("overChat", id).apply();
     }
 
     void setMainChat(String id) {

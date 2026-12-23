@@ -94,6 +94,9 @@ final class Comparison implements Microphone.Listener, Microphone.Voice {
         finish("The phone took the microphone away. Try again.");
     }
 
+    @Override
+    public void onSilenced(boolean now) {}
+
     private void write(final boolean onPhone) {
         final Locale locale = Locale.forLanguageTag(new Store(context).language());
         if (recognizer != null) recognizer.close();

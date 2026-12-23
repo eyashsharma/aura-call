@@ -2,9 +2,11 @@ package app.auracall.engine;
 
 import android.media.AudioFormat;
 import android.media.AudioRecord;
+import android.media.AudioRecordingConfiguration;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.NoiseSuppressor;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import app.auracall.Shell;
@@ -30,6 +32,9 @@ final class Microphone {
 
         /** The phone took the microphone away. */
         void onBroken();
+
+        /** Android gives only silence from now on, as during a phone call, or sound again. */
+        void onSilenced(boolean now);
     }
 
     /** Knows what comes out of the loudspeaker. */
@@ -38,6 +43,8 @@ final class Microphone {
         float[] playing(long now);
     }
 
+    /** Frames between two looks at what Android gives: about a second. */
+    private static final int LOOK = 32;
     /** Sound from before the moment when a person was noticed. */
     private static final int KEPT = 32;
 
@@ -156,6 +163,13 @@ final class Microphone {
         if (suppressor != null) suppressor.setEnabled(true);
     }
 
+    /** Whether Android keeps the sound for itself or for another app. */
+    static boolean isSilenced(AudioRecord record) {
+        if (Build.VERSION.SDK_INT < 29) return false;
+        AudioRecordingConfiguration now = record.getActiveRecordingConfiguration();
+        return now != null && now.isClientSilenced();
+    }
+
     private final class Line extends Thread {
         private final AudioRecord record;
         private final Hearing mine = hearing;
@@ -173,6 +187,7 @@ final class Microphone {
             Recording recording = null;
             int length = 0;
             boolean broken = false;
+            boolean silenced = false;
             for (int n = 0; open; n++) {
                 short[] frame = new short[Hearing.FRAME];
                 if (!fill(frame)) {
@@ -180,6 +195,10 @@ final class Microphone {
                     break;
                 }
                 kept[n % KEPT] = frame;
+                if (n % LOOK == LOOK - 1 && isSilenced(record) != silenced) {
+                    silenced = !silenced;
+                    silenced(silenced);
+                }
                 float[] playing = voice.playing((long) n * Hearing.FRAME_MILLIS);
                 Hearing.Event event = mine.frame(frame, playing);
                 if (event == Hearing.Event.STARTED) {
@@ -228,6 +247,15 @@ final class Microphone {
                     if (!open) return;
                     if (rejected) listener.onRejected();
                     else listener.onEnded(millis);
+                }
+            });
+        }
+
+        private void silenced(final boolean now) {
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (open) listener.onSilenced(now);
                 }
             });
         }

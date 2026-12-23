@@ -7,6 +7,7 @@ import java.util.regex.Pattern;
 public final class Letter {
     public static final int REQUEST_LIMIT = 2000;
     private static final int NEWS_LIMIT = 2000;
+    private static final String HERE = "HERE";
     private static final Pattern SESSION = Pattern.compile("(?:session|cse)_([A-Za-z0-9]{8,64})(?![A-Za-z0-9])");
     private static final Pattern RING = Pattern.compile("^CALL\\s*(?::\\s*|\\n|$)");
 
@@ -17,6 +18,11 @@ public final class Letter {
     private Letter(boolean ring, String words) {
         this.ring = ring;
         this.words = words;
+    }
+
+    /** True for what a chat sends that has taken the place of the main chat: the word alone, or with its id. */
+    public static boolean isHere(String text) {
+        return text.trim().matches(HERE + "(\\s+\\S+)?");
     }
 
     /** Finds the id of a chat in its link or in the id itself. Returns an empty string when there is none. */
@@ -41,7 +47,7 @@ public final class Letter {
                 + "ntfy's limit of messages for your internet address, so try again later. The user hears them on this call or the next one, so write a few short sentences to be spoken, at "
                 + "most 900 letters, without links or lists. Begin with CALL: only when the phone should ring now. "
                 + "A note then tells you whether the user picked up. The keys in "
-                + "the command belong to this phone, so put them nowhere else. Write the answer here in this chat too.\n\n"
+                + "the command belong to this phone, so show them to nobody else. Write the answer here in this chat too.\n\n"
                 + command + "\n\n"
                 + "The same command also manages the alarms on this phone, now and later without a request, as long as SENT comes back "
                 + "and the phone answers. When the user asks you here for that, put in place of \"Your answer\" the line "
@@ -57,15 +63,24 @@ public final class Letter {
                 + "stretch of time. Either all lines are done or none. The phone answers here within a minute or so, with all alarms and "
                 + "their ids. Ask for the list first when you do not know the ids. The keys change when the user makes a new address in the app or connects another chat. "
                 + "The next request from the phone then has the new command.\n\n"
+                + "The phone sends to this session only. If you go on in a new session some day, that one has to tell the phone: it runs the same command once "
+                + "with the word " + HERE + " alone in place of \"Your answer\". The phone then sends to that session, also what still waits, and "
+                + "writes there within a minute or so. If nothing comes, use " + HERE + " and the session's id, which begins with session_. So that a new "
+                + "session can do this without the user, keep the command in notes that only you and the user can read, if you have any.\n\n"
                 + "The same number twice is the same request.";
     }
 
     /**
      * What the main chat gets from the app itself.
      *
-     * @param about "call" when the user picked up its call, or did not, and "alarms" after it asked for them
+     * @param about "call" when the user picked up its call, or did not, "alarms" after it asked for them, and "moved" after it
+     *              took the place of the main chat
      */
     public static String note(String words, String about) {
+        if (about.equals("moved")) {
+            return "Note from the user's phone. The Aura Call app sends it by itself, because a session with this phone's key asked for it. "
+                    + "It needs no answer.\n\n" + words;
+        }
         if (about.equals("alarms")) {
             return "Note from the user's phone. The Aura Call app sends it by itself, in answer to what you wanted with the alarms. "
                     + "The names in quotes are only names.\n\n" + words;

@@ -39,6 +39,10 @@ final class Room {
     /** Milliseconds until the sound of a text comes. */
     static volatile int voiceTakes;
     static volatile boolean microphoneBroken;
+    /** Android gives the app only silence. */
+    static volatile boolean silenced;
+    /** How loud the loudspeaker is set, from 0 to 1. */
+    static volatile float volume = 1;
     static final List<String> spoken = Collections.synchronizedList(new ArrayList<String>());
 
     private Room() {}
@@ -54,6 +58,8 @@ final class Room {
         onlineFails = false;
         voiceTakes = 0;
         microphoneBroken = false;
+        silenced = false;
+        volume = 1;
         spoken.clear();
         speakFor(9600);
         ears.clear();
@@ -142,6 +148,14 @@ final class Room {
         }
     }
 
+    @Implements(className = "android.media.AudioRecordingMonitorImpl", isInAndroidSdk = false)
+    public static class Listener {
+        @Implementation
+        protected android.media.AudioRecordingConfiguration getActiveRecordingConfiguration() {
+            return new android.media.AudioRecordingConfiguration(0, 0, 0, null, null, 0, "", 0, silenced, 0, null, null);
+        }
+    }
+
     @Implements(AudioTrack.class)
     public static class Loudspeaker extends ShadowAudioTrack {
         private static final int BUFFER = 4800;
@@ -157,7 +171,7 @@ final class Room {
                     double to = Math.min(sound.size(), head + (time - last) * 1.5);
                     for (int i = (int) Math.ceil(head / 1.5); i * 1.5 < to; i++) {
                         int place = (int) (last + (i * 1.5 - head) / 1.5) + DELAY;
-                        if (place < air.length) air[place] += sound.get((int) (i * 1.5)) / 32768f * echo;
+                        if (place < air.length) air[place] += sound.get((int) (i * 1.5)) / 32768f * echo * volume;
                     }
                     head = to;
                 }
@@ -178,6 +192,13 @@ final class Room {
         protected int getPlaybackHeadPosition() {
             run();
             return (int) head;
+        }
+
+        @Implementation
+        protected int setVolume(float gain) {
+            run();
+            volume = gain;
+            return AudioTrack.SUCCESS;
         }
 
         @Implementation

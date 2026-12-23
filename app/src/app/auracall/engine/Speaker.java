@@ -36,6 +36,10 @@ final class Speaker implements Microphone.Voice {
     /** How long it usually takes to say one letter, for a sentence whose sound is not complete yet. */
     private static final int SAMPLES_PER_LETTER = RATE / 14;
 
+    /** How loud Claude goes on while it is not clear who talks, and the same in decibels. */
+    private static final float SOFT = 0.2f;
+    private static final float SOFT_DECIBELS = 14;
+
     /** Sentences that wait go to the voice as one text, up to this many letters. */
     private static final int LONG_TEXT = 220;
     /** This much sound of a sentence has to be there before it begins. It doubles when that was not enough. */
@@ -79,6 +83,7 @@ final class Speaker implements Microphone.Voice {
     private int openAt;
     private long written;
     private boolean held;
+    private boolean soft;
     private int lead = learnedLead;
     /** Since when the loudspeaker waits for the voice, or 0. */
     private long waitsSince;
@@ -163,7 +168,17 @@ final class Speaker implements Microphone.Voice {
     void goOn() {
         synchronized (lock) {
             held = false;
+            soften(false);
             lock.notifyAll();
+        }
+    }
+
+    /** Goes on more quietly, or as loud as before. */
+    void soften(boolean on) {
+        synchronized (lock) {
+            if (soft == on) return;
+            soft = on;
+            track.setVolume(on ? SOFT : 1);
         }
     }
 
@@ -194,6 +209,7 @@ final class Speaker implements Microphone.Voice {
             openAt = 0;
             written = 0;
             held = false;
+            soften(false);
             waitsSince = 0;
             fresh();
         }
@@ -214,7 +230,9 @@ final class Speaker implements Microphone.Voice {
     @Override
     public float[] playing(long now) {
         synchronized (lock) {
-            return closed ? null : playback.lately(head(), now);
+            float[] loud = closed ? null : playback.lately(head(), now);
+            if (loud != null && soft) for (int i = 0; i < loud.length; i++) loud[i] -= SOFT_DECIBELS;
+            return loud;
         }
     }
 

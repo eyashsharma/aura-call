@@ -17,7 +17,7 @@ import org.json.JSONObject;
  * An answer from the main chat, as it travels over the ring address. The ring
  * server sees only how long it is and when it came. The words and the time are
  * encrypted with AES-256 in counter mode, and an HMAC-SHA256 over the result
- * shows any change. This phone makes the key, and each request to the main chat
+ * shows any change. With them goes the id of the session that ran the command. This phone makes the key, and each request to the main chat
  * carries it inside the command that makes such an answer.
  */
 public final class Answer {
@@ -33,10 +33,13 @@ public final class Answer {
     /** When the main chat wrote it, in seconds since 1970. */
     public final long time;
     public final String words;
+    /** The session that the command ran in, or an empty string when it did not know. */
+    public final String from;
 
-    private Answer(String id, long time, String words) {
+    private Answer(String id, long time, String from, String words) {
         this.id = id;
         this.time = time;
+        this.from = from;
         this.words = words;
     }
 
@@ -53,7 +56,7 @@ public final class Answer {
      */
     public static String command(String key, String address) {
         return "N=$(openssl rand -hex 16)\n"
-                + "T=$({ date +%s; cat <<'END_OF_ANSWER'\n"
+                + "T=$({ echo \"$(date +%s) ${CLAUDE_CODE_REMOTE_SESSION_ID:-${CLAUDE_CODE_BRIDGE_SESSION_ID:-}}\"; cat <<'END_OF_ANSWER'\n"
                 + "Your answer\n"
                 + "END_OF_ANSWER\n"
                 + "} | openssl enc -aes-256-ctr -K " + key.substring(0, HALF) + " -iv $N | openssl base64 -A)\n"
@@ -83,10 +86,11 @@ public final class Answer {
             cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(bytes(key.substring(0, HALF)), "AES"), new IvParameterSpec(bytes(iv)));
             String plain = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(cipher.doFinal(Base64.getDecoder().decode(text)))).toString();
             int line = plain.indexOf('\n');
-            if (line < 0 || !plain.substring(0, line).matches("[0-9]{1,12}")) throw new IllegalArgumentException("it has no time");
-            long time = Long.parseLong(plain.substring(0, line));
+            if (line < 0 || !plain.substring(0, line).matches("[0-9]{1,12}( .*)?")) throw new IllegalArgumentException("it has no time");
+            String[] first = plain.substring(0, line).split(" ", 2);
+            long time = Long.parseLong(first[0]);
             if (Math.abs(now - time) > LIFE_SECONDS) throw new IllegalArgumentException("its time is more than a day away from the phone's clock");
-            return new Answer(iv, time, plain.substring(line + 1).trim());
+            return new Answer(iv, time, first.length < 2 ? "" : Letter.chat(first[1]), plain.substring(line + 1).trim());
         } catch (GeneralSecurityException missing) {
             throw new IllegalStateException(missing);
         } catch (CharacterCodingException notText) {

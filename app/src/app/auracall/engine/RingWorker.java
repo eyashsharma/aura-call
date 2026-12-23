@@ -63,6 +63,8 @@ final class RingWorker extends Worker {
     private Talk talk;
     /** The call as Android knows it while it rings, or null. */
     private Telephone telephone;
+    /** What the notification says about the microphone. */
+    private boolean unheard;
     /** The call was answered elsewhere, so the call screen has to come first. */
     private boolean elsewhere;
     private long since;
@@ -321,7 +323,7 @@ final class RingWorker extends Worker {
             if (ring != mine || stage != Stage.RINGING) return;
             elsewhere = true;
             sound.quiet();
-            // The microphone only works while the call screen shows. That answers as soon as it is there.
+            // Android gives the microphone to a call that rang by itself once the call screen has shown. That answers as soon as it is there.
             host.startActivity(Notices.ringScreen(host).putExtra(ANSWER, true));
             main.postDelayed(new Runnable() {
                 @Override
@@ -482,7 +484,7 @@ final class RingWorker extends Worker {
     private void beginTalk(String opening) {
         stage = Stage.TALKING;
         since = android.os.SystemClock.elapsedRealtime();
-        host.startForeground(Notices.RING_ID, Notices.inCall(host, title(ring), elsewhere && watcher == null));
+        showInCall(elsewhere && watcher == null);
         sound.startTalking(ring.wakes, new Runnable() {
             @Override
             public void run() {
@@ -499,10 +501,15 @@ final class RingWorker extends Worker {
         }
         if (!Permissions.hasMicrophone(host)) Brain.LOG.add("The microphone is not allowed");
         final RingState mine = ring;
-        talk = new Talk(host, ring.wakes, sound, new Talk.Owner() {
+        unheard = false;
+        talk = new Talk(host, ring.wakes, watcher != null, sound, new Talk.Owner() {
             @Override
             public void onTurn() {
                 tell();
+                if (ring == mine && talk != null && unheard != talk.isUnheard()) {
+                    unheard = !unheard;
+                    showInCall(false);
+                }
             }
 
             @Override
@@ -517,6 +524,25 @@ final class RingWorker extends Worker {
         talk.start(news.isEmpty() ? opening : opening + " " + Prompts.passOn(Prompts.fromMainChat(news)),
                 ring.line);
         tell();
+    }
+
+    /** @param open true when the notification should open the call screen by itself */
+    private void showInCall(boolean open) {
+        host.startForeground(Notices.RING_ID, Notices.inCall(host, title(ring), open, talk != null && talk.isUnheard()));
+    }
+
+    /**
+     * The call screen shows. Android decides anew at each startForeground whether this service may use the microphone,
+     * and what it allows while the screen shows stays until the end of the call, also behind other apps.
+     */
+    void screenShows() {
+        if (stage != Stage.TALKING || talk == null) return;
+        showInCall(false);
+        talk.setVisible(true);
+    }
+
+    void screenHides() {
+        if (talk != null) talk.setVisible(false);
     }
 
     /** Knows where the call comes out, and where else it could. */

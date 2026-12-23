@@ -46,7 +46,9 @@ To do it without Claude, see [Build](#build), and
 - **Calls:** the phone rings full screen, also when it is locked. Slide to answer
   and talk. A missed call rings again.
 - **Talking as on any call:** start to speak and Claude stops and listens. A
-  noise only pauses it. Tapping the circle stops it too. The Speaker button
+  noise only pauses it. Tapping the circle stops it too. The call goes on while you
+  use other apps or switch the screen off, until you or Claude hang up. Tap its
+  notification to return. The Speaker button
   switches between the loudspeaker and the earpiece. With a headset connected, it opens
   a list of the places where you can hear Claude.
 - **Alarms:** ring with the app closed, on silent, and after the phone restarts,
@@ -97,6 +99,12 @@ The chat can also list, add, change, switch off and delete the alarms on the pho
 with the same command and the word `ALARMS`. Ask for it there. The command comes
 with every request from the phone and works until you make a new address or connect
 another chat. After a change, the phone sends the chat all alarms and shows a notice.
+
+A main chat can go on in a new session, and the old one then takes no messages. The new
+session runs the same command once with the word `HERE`. The phone sends to it from then
+on, also what still waits, and tells both of you. For that the chat has to keep the
+command in private notes that its next session reads. Otherwise the phone shows a notice,
+and you enter the new link.
 
 A request is never your yes. For paying, deleting, publishing or messaging
 someone, the note asks the main chat to get your yes there first, and Claude says
@@ -170,6 +178,9 @@ conversation that starts with your notes and the remembered facts.
   AES-256-CTR. `mac` is an HMAC-SHA256 over `iv.text`. So ntfy.sh cannot read,
   change or invent an answer. It can see when one comes and how long it is, and it
   could hold one back.
+- The command adds the id that Claude Code gives to programs in its session, so an
+  answer with the word `HERE` tells where the main chat goes on. The key stays the same.
+  An answer or an alarm from another session never moves the chat.
 - The phone makes the two keys at random. Each request carries them inside the
   command, so there is nothing to copy. A new ring address or another main chat
   makes new keys, and answers with the old ones no longer count.
@@ -205,14 +216,28 @@ Aura Call as the assistant.
   talks, and `Hearing` compares the sound with what the loudspeaker plays, so
   that Claude does not take its own voice for yours. What it learns about the
   echo is kept for the next call.
-- A sound alone never stops Claude, however loud. Two words that are not Claude's
-  own silence it, usually about a second after you begin. A single word counts
-  once you have finished. A tap on the circle stops it at once.
+- Claude falls silent as soon as `Hearing` notices someone, in the simulation about
+  0.2 s after the first word. When no words follow, it goes on from there: after 2 s
+  on a phone that gives the first words early, otherwise after 4 s at the latest.
+- After such a mistake, the next sound only makes Claude quieter for a moment, and
+  after another one a sound changes nothing. Then two words that are not Claude's own
+  silence it. Each answer to your words takes one mistake back. A tap on the circle
+  always stops it at once.
 - Claude then sees the words and how much of its answer you heard. If they were
   meant for it, it answers them. If not, the rest of its answer goes on from where
-  it stopped. After that, as next to a television, Claude speaks on while it
-  decides, so it takes a few seconds longer until it answers a word of yours that
-  cuts in. A tap is faster then.
+  it stopped. After that, as next to a television, it takes four words to silence
+  Claude, and after a second time it speaks on while it decides, so it takes a few
+  seconds longer until it answers what you say. A tap is faster then. A single word
+  that needs no answer, like a yes of yours, does not count.
+- The call goes on behind other apps and with the screen off, and Claude asks no
+  questions about your silence there. After 30 minutes without a word, the call counts
+  as forgotten and ends. An alarm or a new call takes its place after one minute without
+  a word. In a wake-up call with the screen off, silence means that you sleep, so the
+  phone rings again.
+- Android gives the microphone to a call that rang by itself only once the call
+  screen has shown, so the app asks for it again whenever the screen shows. During a
+  phone call Android gives only silence. The notification then says that Claude cannot
+  hear you, and the talk goes on afterwards.
 - `Hearing` learns how loud you are from the words it understood. Other people and
   the radio are quieter than you, so they start no turn, and they do not keep
   yours open. Traffic, wind and horns are no speech and hardly matter.
@@ -279,8 +304,12 @@ programs they download. For the same reason it does not fit Google Play.
 Earbuds that are still connected in the morning must not swallow a wake-up call. So
 alarms and wake-up calls ring from the phone's own loudspeaker and from a connected
 headset, and the talk of a wake-up call starts on the loudspeaker. Other calls start in
-the headset when there is one. During any call the button beside Mute changes that.
+the headset when there is one, and otherwise at the ear, as a phone call does. During any
+call the button beside Mute changes that.
 
+- At the ear, Claude is as loud as your other calls, but no louder than 60 %. Elsewhere it
+  is 80 %. The volume keys change it for the place where the call is, and afterwards your
+  own volume is back. The screen goes dark while the phone is at your ear.
 - A call on a headset goes on from the loudspeaker when the headset is gone, and
   returns to it when it is back. A choice of loudspeaker or earpiece stays.
 - Android tells apps only about the Bluetooth device it uses at the moment. When two are
@@ -339,8 +368,8 @@ updates.
   sent to Claude at the start of every talk.
 - With an online voice, the phone's text-to-speech service, which is usually
   Google's, gets the words that Claude says.
-- The microphone is open during a call. The sound stays in memory, is never
-  stored, and only the parts with speech go to the speech recognition.
+- The microphone is open during a call, also behind other apps. The sound stays in
+  memory, is never stored, and only the parts with speech go to the speech recognition.
 - That recognition is the phone's speech service, usually Google's, which may use
   its servers. With "On this phone" in Settings, your voice stays on the phone.
   The words then go to Claude in both cases.

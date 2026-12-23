@@ -42,7 +42,9 @@ if any("crossSessionInbound" in part for part in sys.argv):
             if decision["permissionDecision"] == "allow":
                 with open(root + "/sent", "a") as log:
                     log.write(json.dumps(decision["updatedInput"]) + "\n")
-                say({"type": "user", "tool_use_result": {"success": True, "message": "sent"}, "message": {"role": "user", "content": []}})
+                over = os.path.exists(root + "/over") and open(root + "/over").read() in decision["updatedInput"]["to"]
+                say({"type": "user", "tool_use_result": {"success": not over, "message": "HTTP 409: the session is not active" if over else "sent"},
+                     "message": {"role": "user", "content": []}})
             say({"type": "result", "is_error": False, "result": "done"})
     sys.exit()
 questions = queue.Queue()

@@ -1,6 +1,8 @@
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
@@ -62,7 +64,7 @@ import org.robolectric.util.ReflectionHelpers;
 
 /** Rings, talks and restarts on the Android 16 framework. fake-claude.py answers in place of Claude Code. */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 36, qualifiers = "en-rIN-w411dp-h914dp-xhdpi", shadows = {Room.Loudspeaker.class, Room.Voice.class})
+@Config(sdk = 36, qualifiers = "en-rIN-w411dp-h914dp-xhdpi", shadows = {Room.Listener.class, Room.Loudspeaker.class, Room.Voice.class})
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class PhoneTest {
     private static final String CALLER = "Kiran \uD83D\uDCA5";
@@ -821,8 +823,72 @@ public class PhoneTest {
         voiceWorks();
         until("it listens", () -> words().contains("Listening"));
         screen.pause().stop();
-        idle(121000);
-        assertEquals(2, minutesTo("again"));
+        for (int i = 0; i < 12; i++) idle(6000);
+        assertEquals("who uses the phone is awake", -1, minutesTo("again"));
+        shadowOf(app.getSystemService(android.os.PowerManager.class)).turnScreenOn(false);
+        until("Claude tries a few times, and the phone rings again", () -> {
+            idle(6000);
+            return minutesTo("again") == 2;
+        });
+        assertTrue(asked(), asked().contains("has said nothing for about 12 seconds"));
+    }
+
+    @Test
+    public void theCallGoesOnBehindOtherApps() throws Exception {
+        beginACall();
+        Notification before = shadowOf(ringer.get()).getLastForegroundNotification();
+        screen.pause().stop();
+        assertTrue(PhoneTest.<Boolean>inTalk("records"));
+        hear("hello");
+        until("Claude answers", () -> spoken().endsWith("Good morning. Are you out of bed?") && asked().contains("hello"));
+        until("it listens", () -> words().contains("Listening") || PhoneTest.<Object>inTalk("turn").toString().equals("LISTENING"));
+        String then = asked();
+        for (int i = 0; i < 100; i++) idle(6000);
+        assertFalse("ten quiet minutes end nothing", shadowOf(ringer.get()).isStoppedBySelf());
+        assertEquals("and nobody asks", then, asked());
+        screen.restart().start().resume();
+        idle(20);
+        assertTrue(words(), words().contains("Listening") && words().contains("End call"));
+        assertNotSame("Android is asked for the microphone again while the screen shows", before, shadowOf(ringer.get()).getLastForegroundNotification());
+        hear("tell me a story");
+        until("Claude speaks", () -> PhoneTest.<Boolean>inTalk("sounded"));
+        screen.pause().stop();
+        Thread.sleep(300);
+        talkOutLoud("u0");
+        assertTrue("cutting in works there too", isSilent());
+        ringer.withIntent(new Intent(app, RingService.class).setAction("hang-up")).startCommand(0, 3);
+        idle(20);
+        assertTrue(shadowOf(ringer.get()).isStoppedBySelf());
+    }
+
+    @Test
+    public void anotherAppHasTheMicrophone() throws Exception {
+        beginACall();
+        screen.pause().stop();
+        Room.silenced = true;
+        until("the notification says so", () -> ringing().extras.getString(Notification.EXTRA_TEXT).startsWith("Claude cannot hear you"));
+        idle(10 * 60 * 1000);
+        assertFalse(shadowOf(ringer.get()).isStoppedBySelf());
+        Room.silenced = false;
+        until("and it is over", () -> ringing().extras.getString(Notification.EXTRA_TEXT).startsWith("On a call"));
+        hear("hello");
+        until("Claude answers", () -> asked().contains("hello"));
+    }
+
+    @Test
+    public void speechRecognitionThatWantsTheScreen() throws Exception {
+        beginACall();
+        screen.pause().stop();
+        talkOutLoud("u1");
+        recorded();
+        ears().triggerOnError(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS);
+        idle(20);
+        assertTrue(ringing().extras.getString(Notification.EXTRA_TEXT).startsWith("Claude cannot hear you"));
+        screen.restart().start().resume();
+        idle(20);
+        assertTrue(words(), words().contains("Listening"));
+        hear("hello");
+        until("Claude answers", () -> asked().contains("hello"));
     }
 
     @Test
@@ -895,6 +961,7 @@ public class PhoneTest {
         voiceWorks();
         until("it listens", () -> words().contains("Listening"));
         screen.pause().stop();
+        idle(61000);
         ringer.withIntent(call().putExtra("say", "Second")).startCommand(0, 2);
         idle(50);
         assertNotNull(ringing().fullScreenIntent);
@@ -1004,6 +1071,44 @@ public class PhoneTest {
         int count = 0;
         for (; keys.find(); count++) assertFalse(report + state(), report.contains(keys.group()) || state().toString().contains(keys.group()));
         assertEquals("the ring address and two keys", 3, count);
+    }
+
+    @Test
+    public void theMainChatGoesOnInANewSession() throws Exception {
+        String next = "session_0next0next0next";
+        act("mainChat", CHAT);
+        act("testMainChat", "");
+        until("it is sent", () -> file("sent").contains("only a test"));
+        until("nothing waits", () -> chat().getJSONArray("requests").length() == 0);
+        String here = answer("HERE " + next, 0);
+        String late = answer("HERE session_0late0late0late", 60);
+        String more = answer("The key is still the same.", 0);
+        assertFalse(here, here.contains("0next"));
+
+        write("over", CHAT);
+        act("testMainChat", "");
+        until("the reason shows", () -> chat().getString("problem").contains("This session of your main chat is over"));
+        assertEquals("it is kept", 1, chat().getJSONArray("requests").length());
+        assertEquals(CHAT, chat().getString("chat"));
+
+        arrives("{\"type\":\"answer\",\"text\":\"HERE " + next + "\"}");
+        assertEquals("not without the key", CHAT, chat().getString("chat"));
+        arrives(here);
+        assertEquals(next, chat().getString("chat"));
+        until("nothing waits", () -> chat().getJSONArray("requests").length() == 0);
+        assertEquals("", chat().getString("problem"));
+        String[] all = file("sent").trim().split("\n");
+        assertEquals("bridge:" + next, new JSONObject(all[all.length - 1]).getString("to"));
+        assertTrue("what waited is there", new JSONObject(all[all.length - 2]).getString("message").contains("only a test")
+                && new JSONObject(all[all.length - 2]).getString("to").equals("bridge:" + next));
+        assertTrue(notes().toString(), notes().get(0).contains("sends to this session from now on"));
+        arrives(late);
+        assertEquals("a session from before does not take it back", next, chat().getString("chat"));
+        arrives(more);
+        assertEquals(1, chat().getJSONArray("news").length());
+        act("copyReport", "");
+        String report = app.getSystemService(android.content.ClipboardManager.class).getPrimaryClip().getItemAt(0).getText().toString();
+        assertFalse(report, report.contains("0next") || report.contains("0main"));
     }
 
     @Test
@@ -1248,8 +1353,10 @@ public class PhoneTest {
         open(new Intent(app, RingActivity.class).putExtra("answer", true));
         voiceWorks();
         until("it listens", () -> words().contains("Listening"));
-        screen.pause().stop();
-        idle(46000);
+        for (int i = 0; i < 4; i++) {
+            idle(6000);
+            until("it listens", () -> words().contains("Listening") || shadowOf(ringer.get()).isStoppedBySelf());
+        }
         assertTrue(shadowOf(ringer.get()).isStoppedBySelf());
         assertEquals(-1, minutesTo("again"));
     }
@@ -1393,11 +1500,10 @@ public class PhoneTest {
         picture("cut-in");
         Thread.sleep(300);
         talkOutLoud("u0");
-        assertTrue("a sound alone stops nothing", words().contains("Speaking"));
+        assertTrue("it is silent before there are any words", words().contains("Listening") && isSilent());
         ears().triggerOnPartialResults(results("tale wait"));
-        assertTrue("one word may still be anything", words().contains("Speaking"));
-        ears().triggerOnPartialResults(results("tale wait a"));
-        assertTrue(words(), words().contains("Listening"));
+        idle(1500);
+        assertTrue("and stays so", words().contains("Listening") && isSilent());
         assertTrue("it takes in the beginning too", recorded() > 1.5);
         understand("wait a moment");
         until("Claude gets it", () -> asked().contains("wait a moment"));
@@ -1477,30 +1583,85 @@ public class PhoneTest {
         until("it listens", () -> words().contains("Listening"));
     }
 
-    @Test
-    public void aNoiseDoesNotStopClaude() throws Exception {
-        beginACall();
-        hear("tell me a story");
-        until("Claude can be heard", () -> PhoneTest.<Boolean>inTalk("sounded"));
-        Thread.sleep(300);
-        talkOutLoud("u0");
-        assertTrue(words(), words().contains("Speaking"));
-        recorded();
-        assertTrue(words(), words().contains("Speaking"));
-        ears().triggerOnError(SpeechRecognizer.ERROR_NO_MATCH);
-        idle(20);
-        assertTrue(words(), words().contains("Speaking"));
-        assertFalse(asked().contains("INTERRUPT"));
-        until("to the end of it", () -> spoken().contains("part 39"));
+    private boolean isSilent() throws Exception {
+        return ReflectionHelpers.<Boolean>getField(PhoneTest.<Object>inTalk("speaker"), "held");
     }
 
-    @Test
-    public void noiseDoesNotHoldUpClaude() throws Exception {
+    /** Claude tells a story, and has been heard for a moment. */
+    private void storyRuns() throws Exception {
         beginACall();
         Room.speakFor(36000);
         hear("tell me a story");
         until("Claude can be heard", () -> PhoneTest.<Boolean>inTalk("sounded"));
+        Thread.sleep(300);
+    }
+
+    @Test
+    public void aNoiseStopsClaudeOnlyOnce() throws Exception {
+        storyRuns();
+        talkOutLoud("u0");
+        assertTrue(words(), words().contains("Listening") && isSilent());
+        recorded();
+        ears().triggerOnError(SpeechRecognizer.ERROR_NO_MATCH);
+        idle(20);
+        assertTrue("nothing is lost", words().contains("Speaking") && !isSilent());
+        Thread.sleep(300);
+        talkOutLoud("u1");
+        assertTrue("the next one only makes it quieter", words().contains("Speaking") && !isSilent() && Room.volume < 0.5);
+        idle(1500);
+        assertEquals("and not for long", 1, Room.volume, 0);
+        recorded();
+        ears().triggerOnError(SpeechRecognizer.ERROR_NO_MATCH);
+        idle(20);
+        Thread.sleep(300);
+        talkOutLoud("u0");
+        assertTrue("from then on it takes words", words().contains("Speaking") && !isSilent() && Room.volume == 1);
+        assertFalse(asked().contains("INTERRUPT"));
+        until("the story is written", () -> spoken().contains("part 39") && PhoneTest.<Boolean>inTalk("answered"));
+        ears().triggerOnPartialResults(results("tale wait"));
+        assertTrue("one word may still be anything", words().contains("Speaking"));
+        ears().triggerOnPartialResults(results("tale wait a"));
+        assertTrue(words(), words().contains("Listening") && isSilent());
+        recorded();
+        ears().triggerOnSegmentResults(results("tickets"));
+        ears().triggerOnEndOfSegmentedSession();
+        until("Claude looks at it", () -> asked().contains("tickets"));
+        until("and goes on", () -> words().contains("Speaking") && !isSilent());
+        assertEquals("a single word may have been a yes of the person", 0, (int) PhoneTest.<Integer>inTalk("strangers"));
+        assertTrue("with the same story", PhoneTest.<String>inTalk("said").contains("part 39"));
+    }
+
+    @Test
+    public void aPhoneThatGivesWordsOnlyAtTheEnd() throws Exception {
+        storyRuns();
         Room.others(-26, 400);
+        until("someone talks", () -> PhoneTest.<Boolean>inTalk("hearing"));
+        idle(3500);
+        assertTrue("Claude does not talk into it", words().contains("Listening") && isSilent());
+        idle(600);
+        assertTrue("but noise does not hold it up for good", words().contains("Speaking") && !isSilent());
+        ReflectionHelpers.callInstanceMethod(PhoneTest.<Object>inTalk("store"), "setWordsComeEarly");
+        press("End call");
+        Room.quiet();
+
+        storyRuns();
+        Room.others(-26, 400);
+        until("someone talks", () -> PhoneTest.<Boolean>inTalk("hearing"));
+        assertTrue(words(), words().contains("Listening") && isSilent());
+        idle(2100);
+        assertTrue("where words come early, their absence tells sooner", words().contains("Speaking") && !isSilent());
+        press("End call");
+    }
+
+    @Test
+    public void noiseDoesNotHoldUpClaude() throws Exception {
+        storyRuns();
+        Room.others(-26, 400);
+        until("it is silent for a moment", () -> isSilent());
+        until("it goes on", () -> {
+            idle(300);
+            return !isSilent();
+        });
         for (int turn = 0; turn < 3; turn++) {
             until("there is talk", () -> {
                 assertTrue(words(), words().contains("Speaking"));
@@ -1819,14 +1980,81 @@ public class PhoneTest {
     }
 
     @Test
+    public void aCallIsNotTooLoudAtTheEar() throws Exception {
+        android.media.AudioManager audio = app.getSystemService(android.media.AudioManager.class);
+        shadowOf(app.getSystemService(android.os.PowerManager.class)).setIsWakeLockLevelSupported(android.os.PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, true);
+        int stream = android.media.AudioManager.STREAM_VOICE_CALL;
+        int most = audio.getStreamMaxVolume(stream);
+        phoneSpeaker();
+        audio.setStreamVolume(stream, most, 0);
+        beginACall();
+        idle(400);
+        assertEquals("at most", Math.round(most * 0.6f), audio.getStreamVolume(stream));
+        assertTrue("a cheek presses nothing", atEar());
+        press("Speaker");
+        assertFalse(atEar());
+        assertEquals("the ear's own volume is back before the sound goes elsewhere", most, audio.getStreamVolume(stream));
+        idle(400);
+        assertEquals(Math.round(most * 0.8f), audio.getStreamVolume(stream));
+        press("Speaker");
+        idle(400);
+        assertEquals(Math.round(most * 0.6f), audio.getStreamVolume(stream));
+        audio.setStreamVolume(stream, 2, 0);
+        press("Speaker");
+        idle(400);
+        press("Speaker");
+        idle(400);
+        assertEquals("as the person left it there", 2, audio.getStreamVolume(stream));
+        press("End call");
+        assertFalse(atEar());
+        assertEquals(most, audio.getStreamVolume(stream));
+
+        audio.setStreamVolume(stream, 1, 0);
+        beginACall();
+        idle(400);
+        assertEquals("who has it quieter keeps that", 1, audio.getStreamVolume(stream));
+        press("End call");
+    }
+
+    private boolean atEar() throws Exception {
+        android.os.PowerManager.WakeLock lock = ReflectionHelpers.getField(sound(), "atEar");
+        return lock.isHeld();
+    }
+
+    @Test
+    public void cuttingInWorksAtTheEarAndOnTheLoudspeaker() throws Exception {
+        phoneSpeaker();
+        for (float echo : new float[] {0.002f, 0.02f}) {
+            Room.sentence = HearingTest.wav("c3");
+            Room.echo = echo;
+            beginACall();
+            if (echo > 0.01) press("Speaker");
+            assertEquals(echo > 0.01 ? "speaker" : "earpiece", ReflectionHelpers.callInstanceMethod(sound(), "route"));
+            hear("tell me a story");
+            until("Claude can be heard", () -> PhoneTest.<Boolean>inTalk("sounded"));
+            Thread.sleep(800);
+            assertFalse("not by its own echo", isSilent());
+            talkOutLoud("u0");
+            assertTrue(words(), words().contains("Listening") && isSilent());
+            press("End call");
+            Room.quiet();
+        }
+    }
+
+    private static Object sound() throws Exception {
+        return ReflectionHelpers.getField(ReflectionHelpers.getStaticField(Class.forName("app.auracall.engine.RingWorker"), "running"), "sound");
+    }
+
+    @Test
     public void choosingWhereToHearClaude() throws Exception {
         android.media.AudioDeviceInfo phone = phoneSpeaker();
         beginACall();
+        assertEquals("a call begins at the ear", android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, heardFrom().getType());
+        press("Speaker");
         assertEquals(phone, heardFrom());
         press("Speaker");
         assertEquals("nothing else to choose", android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, heardFrom().getType());
         press("Speaker");
-        assertEquals(phone, heardFrom());
         android.media.AudioDeviceInfo buds = connect("Buds", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
         android.media.AudioDeviceInfo again = connect("Buds", 26);
         android.media.AudioDeviceInfo wired = connect("", android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET);
@@ -1855,7 +2083,7 @@ public class PhoneTest {
     }
 
     @Test
-    @Config(shadows = {Room.Loudspeaker.class, Room.Voice.class, Room.Switcher.class})
+    @Config(shadows = {Room.Listener.class, Room.Loudspeaker.class, Room.Voice.class, Room.Switcher.class})
     public void anotherBluetoothDevice() throws Exception {
         android.media.AudioDeviceInfo phone = phoneSpeaker();
         android.media.AudioDeviceInfo buds = connect("Buds", android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO);

@@ -275,6 +275,11 @@ public class PartsTest {
 
     /** Runs the command as the main chat would. A stand-in for curl keeps what would go to the ring address. */
     private static String post(String key, String words, int code, String said) throws Exception {
+        return post(key, words, code, said, "");
+    }
+
+    /** @param session the id that Claude Code gives to programs in this session, or an empty string */
+    private static String post(String key, String words, int code, String said, String session) throws Exception {
         java.nio.file.Path folder = java.nio.file.Files.createTempDirectory("answer");
         java.nio.file.Path curl = folder.resolve("curl");
         java.nio.file.Files.write(curl, ("#!/bin/bash\nwhile [ $# -gt 1 ]; do [ \"$1\" = -d ] && printf %s \"$2\" > " + folder + "/body; shift; done\n"
@@ -284,6 +289,9 @@ public class PartsTest {
         java.nio.file.Files.write(folder.resolve("command"), command.getBytes("UTF-8"));
         ProcessBuilder shell = new ProcessBuilder("bash", folder + "/command").redirectErrorStream(true);
         shell.environment().put("PATH", folder + ":" + System.getenv("PATH"));
+        shell.environment().remove("CLAUDE_CODE_BRIDGE_SESSION_ID");
+        shell.environment().remove("CLAUDE_CODE_REMOTE_SESSION_ID");
+        if (!session.isEmpty()) shell.environment().put(session.startsWith("cse") ? "CLAUDE_CODE_REMOTE_SESSION_ID" : "CLAUDE_CODE_BRIDGE_SESSION_ID", session);
         Process process = shell.start();
         assertEquals(said, new String(app.auracall.UpdateFile.read(process.getInputStream()), "UTF-8").trim());
         assertEquals(said.equals("SENT") ? 0 : 1, process.waitFor());
@@ -313,6 +321,14 @@ public class PartsTest {
         Answer answer = Answer.open(new JSONObject(body), key, now);
         assertEquals(words, answer.words);
         assertTrue(Math.abs(answer.time - now) < 30);
+        assertEquals("", answer.from);
+        for (String session : new String[] {"cse_01abcDEF234", "session_01abcDEF234"}) {
+            Answer here = Answer.open(new JSONObject(post(key, "HERE", 200, "SENT", session)), key, now);
+            assertEquals("session_01abcDEF234", here.from);
+            assertTrue(Letter.isHere(here.words));
+        }
+        assertTrue(Letter.isHere(" HERE session_01abcDEF234\n"));
+        for (String other : new String[] {"HERE is your answer", "Here", "CALL: HERE", "HEREBY"}) assertFalse(other, Letter.isHere(other));
 
         String wrong = "it does not fit this phone's key";
         assertEquals(wrong, refusal(new JSONObject(body), Answer.newKey(), now));

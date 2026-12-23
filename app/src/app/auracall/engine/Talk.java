@@ -3,6 +3,7 @@ package app.auracall.engine;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.speech.SpeechRecognizer;
 import app.auracall.core.Sentences;
@@ -15,9 +16,10 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * A spoken conversation. The microphone stays open, so the person can cut in:
- * Claude pauses as soon as someone talks, listens, and goes on when there were
- * no words. Where noise has stopped Claude for nothing before, only words do.
+ * A spoken conversation. The microphone stays open, so the person can cut in,
+ * also while another app is in front. Claude falls silent as soon as someone
+ * talks, listens, and goes on when there were no words. Where that was for
+ * nothing before, it only gets quieter, and then only words silence it.
  * On a phone whose speech recognition cannot take the app's own
  * recording, both sides take turns, and a tap cuts in. Runs on the main thread.
  */
@@ -50,14 +52,25 @@ final class Talk {
     private static final long LAST_WORD_MILLIS = 2500;
     private static final long NO_WORD_MILLIS = 8000;
     private static final long WATCH_MILLIS = 250;
-    /** So many words that are not Claude's own stop its voice at once. Fewer have to wait for the end of the turn. */
+    /** Without a doubt a sound silences Claude, and otherwise so many words. Fewer have to wait for the end of the turn. */
     private static final int ENOUGH_WORDS = 2;
     private static final java.util.regex.Pattern HINDI = java.util.regex.Pattern.compile("\\p{InDevanagari}");
     private static final int GOODBYE_SENTENCES = 2;
     private static final int MOST_STRANGERS = 2;
-    /** A call that is hidden or stuck ends after this, and a muted one a little later. */
+    /** After words that were not for Claude, it takes so many to silence it. */
+    private static final int MORE_WORDS = 4;
+    private static final int MOST_DOUBTS = 2;
+    /** Claude is silent or quieter for so long without words. Some phones give them only at the end. */
+    private static final long SILENT_MILLIS = 2000;
+    private static final long SILENT_LONGER_MILLIS = 4000;
+    private static final long QUIETER_MILLIS = 1200;
+    /** A stuck call ends after this, and a muted wake-up call a little later. */
     private static final long IDLE_MILLIS = 45 * 1000L;
     private static final long MUTED_MILLIS = 3 * 60 * 1000L;
+    /** A call behind another app, or a muted one, goes on without a word for so long. Then it was forgotten. */
+    private static final long FORGOTTEN_MILLIS = 30 * 60 * 1000L;
+    /** After this long without a word, such a call makes room for an alarm or another call. */
+    private static final long LEFT_MILLIS = 60 * 1000L;
 
     private final Context context;
     private final Owner owner;
@@ -82,7 +95,11 @@ final class Talk {
     private boolean real;
     private boolean answered;
     private boolean muted;
-    private boolean visible = true;
+    private boolean visible;
+    /** Android gives no sound from the microphone. */
+    private boolean silenced;
+    /** When the person last said or did something. */
+    private long presentAt = SystemClock.elapsedRealtime();
     private boolean over;
     private boolean endAfterSpeaking;
     /** How many more sentences may come before the call ends. Claude sometimes adds a report that is not for the ear. */
@@ -131,8 +148,12 @@ final class Talk {
     private String lastWords = "";
     /** The turn was ended here and not by silence. */
     private boolean forced;
-    /** There are words in this turn, so Claude is silent. */
+    /** Claude is silent, because the person talks. */
     private boolean held;
+    /** It is silent or quieter for a sound, and no words have come yet. */
+    private boolean unsure;
+    /** How often that was for nothing lately. */
+    private int doubts;
 
     /** The rest of an answer waits, until Claude knows if the words that stopped it were meant for it. */
     private boolean kept;
@@ -140,7 +161,7 @@ final class Talk {
     private boolean keptEnd;
     /** Claude speaks on meanwhile. */
     private boolean keptAloud;
-    /** Rises when words over Claude's voice were not for it, as from a television. Then words alone do not silence it. */
+    /** Rises when words over Claude's voice were not for it, as from a television. Then it takes more to silence it. */
     private int strangers;
     /** How loud the words were that Claude answers now, or 0. */
     private float asker;
@@ -155,8 +176,10 @@ final class Talk {
     private long askedAt;
     private long wroteAt;
 
-    Talk(Context context, boolean wakeUp, Sound sound, Owner owner) {
+    /** @param visible whether the call screen shows */
+    Talk(Context context, boolean wakeUp, boolean visible, Sound sound, Owner owner) {
         this.context = context;
+        this.visible = visible;
         this.wakeUp = wakeUp;
         this.sound = sound;
         this.owner = owner;
@@ -170,7 +193,7 @@ final class Talk {
         return turn;
     }
 
-    /** True while there are words of the person. A sound alone changes nothing. */
+    /** True while Claude is silent for the person. */
     boolean isHearing() {
         return hearing && held;
     }
@@ -255,15 +278,21 @@ final class Talk {
 
     void mute(boolean on) {
         muted = on;
+        presentAt = SystemClock.elapsedRealtime();
         if (on) closeEars();
         else if (turn == Turn.MUTED) listen();
         else openMicrophone();
         owner.onTurn();
     }
 
-    /** Nobody is really on the line: the screen is hidden, or the talk cannot go on by itself. */
+    /** Nobody is really on the line: the call was left alone for a while, or cannot go on by itself. */
     boolean isStale() {
-        return !visible || turn == Turn.AWAY || turn == Turn.NO_MICROPHONE || turn == Turn.PROBLEM;
+        if (turn == Turn.SPEAKING || turn == Turn.THINKING) return false;
+        return (!visible || muted) && isAloneFor(LEFT_MILLIS) || turn == Turn.AWAY || turn == Turn.NO_MICROPHONE || turn == Turn.PROBLEM;
+    }
+
+    private boolean isAloneFor(long millis) {
+        return SystemClock.elapsedRealtime() - presentAt >= millis;
     }
 
     /** Has Claude pass on a message that came in during the call: with the next answer, or in the next pause. */
@@ -292,18 +321,35 @@ final class Talk {
     /** Stops Claude mid-sentence and listens. */
     void interrupt() {
         if (over || (turn != Turn.SPEAKING && turn != Turn.THINKING && turn != Turn.PROBLEM)) return;
+        presentAt = SystemClock.elapsedRealtime();
         cut();
         if (!hearing) listen();
     }
 
-    /** Android turns the microphone off while the call screen is hidden. */
+    /** The call goes on behind other apps. */
     void setVisible(boolean now) {
         if (visible == now || over) return;
         visible = now;
-        Brain.LOG.add(now ? "The call screen shows again" : "The call screen is hidden");
-        if (!now) closeEars();
-        else if (turn == Turn.AWAY) listen();
-        else openMicrophone();
+        presentAt = SystemClock.elapsedRealtime();
+        quiet = 0;
+        Brain.LOG.add(now ? "The call screen shows" : "The call screen is hidden, and the call goes on");
+        if (now && silenced) {
+            // What was refused behind other apps may be allowed now.
+            microphone.close();
+            silenced = false;
+        }
+        if (now && turn == Turn.AWAY) listen();
+        else if (now) openMicrophone();
+    }
+
+    /** True while the person does something else on the phone. Whoever switches it off in a wake-up call may be asleep. */
+    private boolean isElsewhere() {
+        return !visible && (!wakeUp || context.getSystemService(PowerManager.class).isInteractive());
+    }
+
+    /** True while Claude waits in vain, because Android gives no sound. */
+    boolean isUnheard() {
+        return turn == Turn.AWAY;
     }
 
     boolean isVisible() {
@@ -446,7 +492,8 @@ final class Talk {
     private void finishTheOldAnswer() {
         Brain.LOG.add("The words were not for Claude, so it goes on");
         kept = false;
-        strangers = Math.min(MOST_STRANGERS, strangers + 1);
+        // One word may well be the person's own "yes" or "hm".
+        if (letters(askedWords).contains(" ")) strangers = Math.min(MOST_STRANGERS, strangers + 1);
         said = keptSaid;
         endAfterSpeaking = keptEnd;
         sounded = true;
@@ -464,7 +511,10 @@ final class Talk {
             speaker.drop();
             if (held) speaker.pause();
         }
-        if (wroteAt == 0) wroteAt = SystemClock.elapsedRealtime();
+        if (wroteAt == 0) {
+            wroteAt = SystemClock.elapsedRealtime();
+            if (!askedWords.isEmpty() && doubts > 0) doubts--;
+        }
         said = said.isEmpty() ? sentence : said + " " + sentence;
         sayReady(sentence);
         set(Turn.SPEAKING);
@@ -475,6 +525,7 @@ final class Talk {
             finish(false);
             return;
         }
+        if (!askedWords.isEmpty()) presentAt = SystemClock.elapsedRealtime();
         if (records) {
             listen();
             return;
@@ -529,7 +580,7 @@ final class Talk {
             set(Turn.MUTED);
             return;
         }
-        if (!visible) {
+        if (silenced) {
             set(Turn.AWAY);
             return;
         }
@@ -554,14 +605,16 @@ final class Talk {
     }
 
     private void openMicrophone() {
-        if (over || muted || !visible || !records || microphone.isOpen()) return;
+        if (over || muted || !records || microphone.isOpen()) return;
         if (!Permissions.hasMicrophone(context) || !Recognizer.isAvailable(context, onPhone)) return;
+        silenced = false;
         if (!microphone.open()) records = false;
     }
 
     /** Stops listening, but lets Claude finish speaking. */
     private void closeEars() {
         microphone.close();
+        silenced = false;
         recognizer.cancel();
         if (hearing) {
             forgetTurn();
@@ -591,6 +644,7 @@ final class Talk {
             overVoice = overClaude;
             before = "";
             take(started, false);
+            if (speaker.isBusy() && !kept) giveWay();
         }
 
         @Override
@@ -598,6 +652,7 @@ final class Talk {
             if (next != null) {
                 next = null;
             } else if (hearing && !recorded) {
+                doubt();
                 recognizer.cancel();
                 forgetTurn();
                 goOn();
@@ -623,6 +678,15 @@ final class Talk {
             if (++breaks >= MOST_FAULTS) records = false;
             closeEars();
         }
+
+        @Override
+        public void onSilenced(boolean now) {
+            if (over) return;
+            silenced = now;
+            Brain.LOG.add(now ? "Android gives no sound from the microphone" : "Android gives sound from the microphone again");
+            if (now ? turn == Turn.LISTENING : turn == Turn.AWAY) listen();
+            else owner.onTurn();
+        }
     }
 
     private void take(Recording from, boolean whole) {
@@ -646,6 +710,11 @@ final class Talk {
         public void run() {
             if (over || !hearing || recorded) return;
             long now = SystemClock.elapsedRealtime();
+            if (unsure && now - startedAt >= (!held ? QUIETER_MILLIS : store.wordsComeEarly() ? SILENT_MILLIS : SILENT_LONGER_MILLIS)) {
+                doubt();
+                held = false;
+                goOn();
+            }
             long limit = wordAt != 0 || !before.isEmpty() ? LAST_WORD_MILLIS : NO_WORD_MILLIS;
             if (now - (wordAt == 0 ? startedAt : wordAt) >= limit) {
                 forced = true;
@@ -660,6 +729,7 @@ final class Talk {
         main.removeCallbacks(watch);
         hearing = false;
         held = false;
+        unsure = false;
         recording = null;
         next = null;
         before = "";
@@ -684,12 +754,17 @@ final class Talk {
             if (over || (!hearing && turn != Turn.LISTENING)) return;
             // Only a recording is understood while the app itself hears someone.
             if (hearing) store.setRecordingsWork();
+            if (hearing && !recorded) store.setWordsComeEarly();
             if (isClaudes(words)) return;
             if (!words.equals(lastWords)) wordAt = SystemClock.elapsedRealtime();
             lastWords = words;
             heard = join(before, words);
             if (!hearing) cut();
-            else if (!held && (!speaker.isBusy() || strangers == 0 && foreign(words) >= ENOUGH_WORDS)) hold();
+            else {
+                int theirs = foreign(words);
+                if (theirs > 0) unsure = false;
+                if (!held && (!speaker.isBusy() || theirs >= enoughWords())) hold();
+            }
             owner.onTurn();
         }
 
@@ -702,7 +777,7 @@ final class Talk {
                 else understood(words);
                 return;
             }
-            boolean echo = isClaudes(words) || overVoice && speaker.isBusy() && !held && foreign(words) == 0;
+            boolean echo = isClaudes(words) || overVoice && speaker.isBusy() && (!held || unsure) && foreign(words) == 0;
             String all = echo ? before : join(before, words);
             if (!words.isEmpty()) store.setRecordingsWork();
             // Noise that goes on after the words is no reason to wait any longer.
@@ -712,6 +787,8 @@ final class Talk {
                 Recording more = next;
                 next = null;
                 before = all;
+                if (all.isEmpty()) doubt();
+                unsure = false;
                 if (all.isEmpty() && held) {
                     held = false;
                     goOn();
@@ -722,6 +799,7 @@ final class Talk {
             note(all, words);
             boolean missed = words.isEmpty() && !overVoice && spokenMillis >= LONG_ENOUGH_MILLIS;
             boolean wasOverVoice = overVoice;
+            if (all.isEmpty()) doubt();
             forgetTurn();
             if (!all.isEmpty()) {
                 asker = wasOverVoice || noise ? 0 : microphone.turn();
@@ -737,7 +815,12 @@ final class Talk {
         @Override
         public void onFault(int code) {
             if (over || (!hearing && turn != Turn.LISTENING)) return;
-            if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+            if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && !visible) {
+                Brain.LOG.add("The phone's speech recognition does not listen while the call screen is hidden");
+                forgetTurn();
+                cut();
+                set(Turn.AWAY);
+            } else if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                 // Aura Call may listen, so it is the phone's speech app that may not.
                 stuck("The phone's speech recognition may not use the microphone. Allow it for the Google app in the phone's settings.");
             } else if (onPhone && (code == Recognizer.LANGUAGE_UNAVAILABLE || code == Recognizer.LANGUAGE_NOT_SUPPORTED)) {
@@ -762,10 +845,35 @@ final class Talk {
         }
     }
 
+    /** Someone talks while Claude speaks. Words show soon if that was right. */
+    private void giveWay() {
+        int doubt = Math.max(doubts, strangers);
+        if (doubt == 0) hold();
+        else if (doubt == 1) speaker.soften(true);
+        else return;
+        unsure = true;
+        Brain.LOG.add(held ? "Someone talks, so Claude is silent" : "Someone may be talking, so Claude is quieter");
+        owner.onTurn();
+    }
+
     /** Claude falls silent, but nothing is lost yet. */
     private void hold() {
         held = true;
+        if (kept) keptAloud = false;
         speaker.pause();
+    }
+
+    /** Whatever Claude gave way to had no words. */
+    private void doubt() {
+        if (!unsure) return;
+        doubts = Math.min(MOST_DOUBTS, doubts + 1);
+        unsure = false;
+        speaker.soften(false);
+    }
+
+    /** So many words that are not Claude's own silence it when the sound did not. */
+    private int enoughWords() {
+        return strangers == 0 ? ENOUGH_WORDS : strangers == 1 ? MORE_WORDS : Integer.MAX_VALUE;
     }
 
     /** One line for the test report, without the words themselves. */
@@ -891,6 +999,7 @@ final class Talk {
         faults = 0;
         misses = 0;
         real = true;
+        presentAt = SystemClock.elapsedRealtime();
         heard = words;
         String note = "On the call.";
         if (unanswered) {
@@ -980,6 +1089,12 @@ final class Talk {
             askWithMessage();
             return;
         }
+        if (isElsewhere()) {
+            // They may be silent for as long as they like, and hear no questions about it.
+            if (isAloneFor(FORGOTTEN_MILLIS)) idle.run();
+            else listen();
+            return;
+        }
         quiet++;
         if (quiet >= (wakeUp ? QUIET_BEFORE_ENDING_WAKE_UP : QUIET_BEFORE_ENDING)) {
             Brain.LOG.add("Nobody spoke for a long time");
@@ -994,7 +1109,7 @@ final class Talk {
     private final Runnable idle = new Runnable() {
         @Override
         public void run() {
-            Brain.LOG.add("The call was idle for too long");
+            Brain.LOG.add("Nobody was on the line for a long time");
             finish(true);
         }
     };
@@ -1002,8 +1117,9 @@ final class Talk {
     private void set(Turn now) {
         if (now != turn) {
             main.removeCallbacks(idle);
-            if (now == Turn.MUTED) main.postDelayed(idle, MUTED_MILLIS);
-            if (now == Turn.AWAY || now == Turn.NO_MICROPHONE || now == Turn.PROBLEM) main.postDelayed(idle, IDLE_MILLIS);
+            if (now == Turn.MUTED) main.postDelayed(idle, wakeUp ? MUTED_MILLIS : FORGOTTEN_MILLIS);
+            if (now == Turn.AWAY) main.postDelayed(idle, wakeUp ? IDLE_MILLIS : FORGOTTEN_MILLIS);
+            if (now == Turn.NO_MICROPHONE || now == Turn.PROBLEM) main.postDelayed(idle, IDLE_MILLIS);
         }
         turn = now;
         if (now == Turn.LISTENING && records) {

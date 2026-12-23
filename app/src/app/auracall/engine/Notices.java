@@ -79,12 +79,12 @@ final class Notices {
     }
 
     /** @param open true to bring up the call screen as well as Android allows it */
-    static Notification inCall(Context context, String title, boolean open) {
+    static Notification inCall(Context context, String title, boolean open, boolean unheard) {
         prepare(context);
         PendingIntent screen = PendingIntent.getActivity(context, 1, ringScreen(context),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = new Notification.Builder(context, open ? RINGING : STATUS).setSmallIcon(icon(context)).setColor(0xff8fff3a)
-                .setContentTitle(title).setContentText("On a call. Tap to return.")
+                .setContentTitle(title).setContentText(unheard ? "Claude cannot hear you now. Tap to return." : "On a call. Tap to return.")
                 .setOngoing(true).setContentIntent(screen).addAction(action(context, "End call", RingWorker.HANG_UP));
         if (open) builder.setCategory(Notification.CATEGORY_CALL).setFullScreenIntent(screen, true);
         return builder.build();

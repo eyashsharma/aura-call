@@ -14,6 +14,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import java.io.File;
@@ -21,14 +22,17 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Rings, vibrates and sets the phone up for a call. Ringing plays as alarm sound,
  * so it is heard while the phone is on silent. A call uses the phone's call mode,
  * which has the echo canceller. The volume goes back to what it was afterwards.
  * Whoever sleeps next to connected earbuds has to wake up too, so what gets people
- * up always comes out of the phone itself. Use it on the main thread.
+ * up always comes out of the phone itself. Any other call begins at the ear, like a
+ * phone call, or in a headset. Use it on the main thread.
  */
 final class Sound {
     static final int RING_STREAM = AudioManager.STREAM_ALARM;
@@ -45,6 +49,12 @@ final class Sound {
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES, BLE_SPEAKER);
     private static final List<Integer> WIRED = Arrays.asList(AudioDeviceInfo.TYPE_USB_HEADSET,
             AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES);
+    /** How loud a call is, as a part of the most. At the ear it is as loud as the person's own calls, but no louder than this. */
+    private static final float LOUD = 0.8f;
+    private static final float LOUDEST_AT_EAR = 0.6f;
+    /** Android keeps a volume for each place, and needs a moment to change over to another one. */
+    private static final long LEVEL_MILLIS = 300;
+    private static final long LEVEL_BLUETOOTH_MILLIS = 1500;
     /** Going from one Bluetooth device to another takes one away before it brings the other. */
     private static final long SETTLE_MILLIS = 700;
 
@@ -60,6 +70,10 @@ final class Sound {
     private boolean surely;
     private int stream = RING_STREAM;
     private int before = -1;
+    /** How loud this call was in each kind of place before it went elsewhere. */
+    private final Map<Integer, Integer> levels = new HashMap<Integer, Integer>();
+    /** Switches the screen off while the phone is at the ear, or null when the phone cannot. */
+    private final PowerManager.WakeLock atEar;
     private boolean calling;
     /** Where the call comes out, or null when the phone names no places. */
     private AudioDeviceInfo place;
@@ -90,6 +104,10 @@ final class Sound {
         this.context = context;
         manager = context.getSystemService(AudioManager.class);
         vibrator = context.getSystemService(Vibrator.class);
+        PowerManager power = context.getSystemService(PowerManager.class);
+        atEar = power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)
+                ? power.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "auracall:ear") : null;
+        if (atEar != null) atEar.setReferenceCounted(false);
     }
 
     static AudioAttributes attributes(int content) {
@@ -204,8 +222,8 @@ final class Sound {
         this.moved = moved;
         manager.setMode(AudioManager.MODE_IN_COMMUNICATION);
         AudioDeviceInfo headset = headset();
-        go(surely || headset == null ? device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) : headset);
-        volume(CALL_STREAM, 0.8f);
+        AudioDeviceInfo ear = device(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE);
+        go(!surely && headset != null ? headset : !surely && ear != null ? ear : device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER));
         manager.registerAudioDeviceCallback(changes, main);
     }
 
@@ -278,6 +296,7 @@ final class Sound {
 
     /** Sends the call to another place. */
     void go(AudioDeviceInfo next) {
+        leaveVolume();
         place = next;
         onHeadset = next != null && HEADSETS.contains(next.getType());
         apply();
@@ -320,6 +339,8 @@ final class Sound {
         AudioDeviceInfo before = place;
         boolean there = false;
         for (AudioDeviceInfo one : devices()) there |= place != null && one.getId() == place.getId();
+        // Its volume went with it.
+        if (!there) this.before = -1;
         AudioDeviceInfo headset = headset();
         if (onHeadset && headset != null && (!there || !HEADSETS.contains(place.getType()))) {
             go(headset);
@@ -332,6 +353,15 @@ final class Sound {
     }
 
     private void apply() {
+        boolean near = kindOf(place) == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
+        if (atEar != null && near != atEar.isHeld()) {
+            if (near) atEar.acquire(60 * 60 * 1000L);
+            else atEar.release();
+        }
+        if (before < 0) {
+            main.removeCallbacks(level);
+            main.postDelayed(level, place != null && isBluetooth(place) ? LEVEL_BLUETOOTH_MILLIS : LEVEL_MILLIS);
+        }
         if (Build.VERSION.SDK_INT < 31) {
             boolean bluetooth = place != null && place.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
             manager.setSpeakerphoneOn(isLoud());
@@ -385,7 +415,10 @@ final class Sound {
     void finish() {
         quiet();
         dropFocus();
+        main.removeCallbacks(level);
         restoreVolume();
+        levels.clear();
+        if (atEar != null && atEar.isHeld()) atEar.release();
         if (!calling) return;
         calling = false;
         sawBluetooth = false;
@@ -415,6 +448,31 @@ final class Sound {
         stream = which;
         before = manager.getStreamVolume(which);
         setVolume(Math.max(1, Math.round(manager.getStreamMaxVolume(which) * part)));
+    }
+
+    private static int kindOf(AudioDeviceInfo place) {
+        return place == null ? AudioDeviceInfo.TYPE_BUILTIN_SPEAKER : place.getType();
+    }
+
+    /** Sets how loud the call is where it comes out now, or as the person left it there before. */
+    private final Runnable level = new Runnable() {
+        @Override
+        public void run() {
+            if (!calling || before >= 0) return;
+            stream = CALL_STREAM;
+            before = manager.getStreamVolume(CALL_STREAM);
+            int most = manager.getStreamMaxVolume(CALL_STREAM);
+            Integer left = levels.get(kindOf(place));
+            if (left != null) setVolume(left);
+            else if (kindOf(place) == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) setVolume(Math.min(before, Math.round(most * LOUDEST_AT_EAR)));
+            else setVolume(Math.round(most * LOUD));
+        }
+    };
+
+    /** The volume goes back before the call goes elsewhere, because it belongs to the place. */
+    private void leaveVolume() {
+        if (before >= 0) levels.put(kindOf(place), manager.getStreamVolume(CALL_STREAM));
+        restoreVolume();
     }
 
     private void restoreVolume() {

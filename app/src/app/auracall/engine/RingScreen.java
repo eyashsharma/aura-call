@@ -128,7 +128,7 @@ final class RingScreen extends Screen {
     public void onResume() {
         RingWorker ring = RingWorker.current();
         if (ring != null && ring.talk() != null) {
-            ring.talk().setVisible(true);
+            ring.screenShows();
             // The user may be back from the phone's settings.
             if (Permissions.hasMicrophone(host)) ring.talk().microphoneAllowed();
         }
@@ -166,7 +166,7 @@ final class RingScreen extends Screen {
     @Override
     public void onStop() {
         RingWorker ring = RingWorker.current();
-        if (ring != null && ring.talk() != null) ring.talk().setVisible(false);
+        if (ring != null) ring.screenHides();
     }
 
     @Override
@@ -418,7 +418,7 @@ final class RingScreen extends Screen {
                 orb.show(OrbView.Mood.STILL);
                 break;
             case AWAY:
-                state.setText("Paused");
+                state.setText("The microphone is in use elsewhere");
                 orb.show(OrbView.Mood.STILL);
                 break;
             case NO_MICROPHONE:

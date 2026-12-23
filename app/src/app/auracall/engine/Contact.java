@@ -44,6 +44,8 @@ final class Contact {
     private static final int MOST_WAITING = 50;
     private static final int MOST_SENT = 5;
     private static final long SENT_DAYS = 2;
+    /** What Anthropic's server says when the session was archived or deleted. */
+    private static final java.util.regex.Pattern OVER = java.util.regex.Pattern.compile("(?i)\\b409\\b|not active|archived");
     private static final Object FILES = new Object();
     private static Contact contact;
 
@@ -452,7 +454,7 @@ final class Contact {
                     : Letter.request(next.optInt("id"), next.optString("when"), next.optString("text"),
                     Answer.command(store.answerKey(), Link.SERVER + "/" + store.topic())));
             if (!outcome.isEmpty()) {
-                fail(outcome);
+                fail(OVER.matcher(outcome).find() ? sessionIsOver() : outcome);
                 return false;
             }
             Brain.LOG.add((note ? "A note" : "A request") + " went to the main chat");
@@ -471,6 +473,15 @@ final class Contact {
                 if (!note) lingerUntil = SystemClock.elapsedRealtime() + LINGER_MILLIS;
             }
         }
+    }
+
+    /** Says so once, because until then nothing gets through. */
+    private String sessionIsOver() {
+        if (!store.mainChat().equals(store.overChat())) {
+            store.setOverChat(store.mainChat());
+            Notices.notice(context, "Your main chat has moved on", "Ask it to tell this phone its new session, or enter its link under Settings, More, Main chat.");
+        }
+        return "This session of your main chat is over. What you pass on waits until the new one tells this phone, or you enter its link here";
     }
 
     private void fail(String why) {
@@ -536,6 +547,10 @@ final class Contact {
                 alarms(answer);
                 return;
             }
+            if (Letter.isHere(answer.words)) {
+                moved(answer);
+                return;
+            }
             letter = Letter.read(answer.words);
             time = answer.time;
             late = now - time > Link.LATE_SECONDS;
@@ -546,6 +561,29 @@ final class Contact {
         if (letter.ring && late) calledTooLate(time * 1000, letter.words);
         else if (letter.ring) called(time * 1000, letter.words);
         arrived(letter, late);
+    }
+
+    /** The main chat goes on in another session, which has the key from the one before. */
+    private void moved(Answer answer) {
+        String id = Letter.chat(answer.words);
+        if (id.isEmpty()) id = answer.from;
+        // The server in between could hold one back and let it through after a newer one.
+        if (id.isEmpty() || answer.time < store.lastOrder()) {
+            Brain.LOG.add("The main chat did not move: " + (id.isEmpty() ? "it gave no id" : "a newer message came before"));
+            return;
+        }
+        store.setLastOrder(answer.time);
+        boolean other = !id.equals(store.mainChat());
+        store.setMainChat(id);
+        Brain.LOG.add(other ? "The main chat goes on in a new session" : "The main chat is where it was");
+        if (other) Notices.notice(context, "Your main chat has a new session", "What you pass on goes there from now on.");
+        final String text = "This phone sends to this session from now on. The command that you used stays the same.";
+        new Handler(Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                note(text, "moved", false);
+            }
+        });
     }
 
     /** Lets the main chat see and change the alarms, and tells it what came of that over its own connection. */

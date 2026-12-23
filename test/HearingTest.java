@@ -18,15 +18,15 @@ import org.junit.Test;
 /**
  * A phone on a table in a made-up room: Claude's voice comes back into the
  * microphone, and now and then a person talks over it. As on a call, Claude
- * goes on until speech recognition has the first words, and stops for nothing else.
+ * falls silent as soon as someone is noticed.
  * Properties: ears = speech.bin, voices = the folder from make-test-voices.py.
  */
 public class HearingTest {
     private static final int RATE = 16000;
     private static final int VOICE_RATE = 24000;
     private static final int PERSONS = 10;
-    /** By then speech recognition has some words. */
-    private static final int WORDS_MILLIS = 1000;
+    /** The person hears Claude stop no later than this after they begin, most of the time. */
+    private static final int AT_ONCE_MILLIS = 500;
 
     /** How the phone and the room sound. Levels are in decibels, where 0 is as loud as it gets. */
     static final class Room {
@@ -154,7 +154,7 @@ public class HearingTest {
                 handed += part;
             }
             int now = (n + 1) * 512;
-            if (result.found >= 0 && result.ended < 0 && now - from >= (result.found + WORDS_MILLIS) * 16) paused = true;
+            if (result.found >= 0 && result.ended < 0) paused = true;
             switch (hearing.frame(frame, playback.lately(head, now / 16))) {
                 case STARTED:
                     if (from >= 0 && now > from && result.ended < 0 && now < to + 16000) {
@@ -185,16 +185,19 @@ public class HearingTest {
     private static int found(Room room, String learned, int most) throws Exception {
         int found = 0;
         int mistakes = 0;
+        int atOnce = 0;
         for (int i = 0; i < PERSONS; i++) {
             Result one = call(room, learned, i, 10 + i, "c" + i % 5);
             mistakes += one.mistakes;
             if (one.found < 0) continue;
             found++;
-            assertTrue("sentence " + i + " ended after " + one.ended, one.ended > 400 && one.ended < 1200);
+            if (one.found <= AT_ONCE_MILLIS) atOnce++;
+            assertTrue("sentence " + i + " ended after " + one.ended, one.ended > 350 && one.ended < 1200);
             // The end of a word can be what gives the person away when an echo covers the rest.
             if (room.canceller) assertTrue("the beginning is in the recording: " + one.onsetError, one.onsetError <= 60);
         }
         assertTrue("turns of nobody: " + mistakes, mistakes <= most);
+        assertTrue("at once: " + atOnce + " of " + found, atOnce >= found * 0.8);
         return found;
     }
 
