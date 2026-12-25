@@ -23,6 +23,9 @@ import app.auracall.core.Log;
 import java.io.File;
 import java.io.IOException;
 import java.time.ZonedDateTime;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -31,6 +34,7 @@ import org.json.JSONObject;
 final class MainScreen extends Screen {
     private static final int PICK_UPDATE = 21;
     private static final int PICK_NOTES = 22;
+    private static final Pattern SERVER = Pattern.compile("(?i)(?:(?:https://)?((?:[a-z0-9-]+\\.)+[a-z]{2,}(?::[0-9]{1,5})?)/*)?");
 
     private final Activity host;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -172,10 +176,29 @@ final class MainScreen extends Screen {
                 .put("telephone", Telephone.describe(host))
                 .put("assistant", AssistScreen.describe(host))
                 .put("connected", RuntimeWorker.isConnected())
+                .put("server", store.server().equals(Store.PUBLIC_SERVER) ? "" : store.server())
+                .put("linkProblem", RuntimeWorker.linkProblem())
                 .put("inCall", RingWorker.current() != null)
                 .put("updateMessage", Updates.message())
                 .put("updateReady", Updates.isWaiting(host))
                 .toString();
+    }
+
+    /** Returns what is wrong with this address of a relay, or an empty string. Without one, it is ntfy.sh again. */
+    private String useServer(String text) {
+        Matcher found = SERVER.matcher(text.trim());
+        if (!found.matches()) return "That is not the address of a relay. It looks like https://aura-relay.your-name.workers.dev";
+        String server = found.group(1) == null ? Store.PUBLIC_SERVER : "https://" + found.group(1).toLowerCase(Locale.ROOT);
+        if (server.equals(store().server())) return "";
+        store().setServer(server);
+        addressChanged();
+        return "";
+    }
+
+    /** The main chat gets new keys with the new address, and the phone listens there from now on. */
+    private void addressChanged() {
+        Contact.get(host).newKey();
+        RuntimeWorker.reconnect();
     }
 
     private Store store() {
@@ -204,6 +227,8 @@ final class MainScreen extends Screen {
                 .append("\nLast answer took: ").append(state.getLong("answerMillis")).append(" ms")
                 .append("\nLast answer by: ").append(state.getString("model").isEmpty() ? "nobody yet" : state.getString("model"))
                 .append("\nCan receive calls: ").append(state.getBoolean("connected") ? "yes" : "no")
+                .append(state.getString("server").isEmpty() ? ", over ntfy.sh" : ", over a relay")
+                .append(state.getString("linkProblem").isEmpty() ? "" : "\nRing address problem: " + state.getString("linkProblem"))
                 .append(mainChat(state.getJSONObject("mainChat")))
                 .append("\nCalls ring: ").append(telephone(state.getJSONObject("telephone")))
                 .append("\nHolding the power button: ").append(!state.getJSONObject("assistant").getBoolean("there") ? "not in this installation"
@@ -282,6 +307,7 @@ final class MainScreen extends Screen {
                     Brain.get(host).renew();
                     return "";
                 }
+                if (name.equals("server")) return useServer(value);
                 if (name.equals("mainChat")) {
                     if (!Contact.get(host).setChat(value)) return "That holds no chat. Paste the link of a Claude Code chat, or its id.";
                     Brain.get(host).renew();
@@ -358,11 +384,10 @@ final class MainScreen extends Screen {
             case "chooseAssistant": AssistScreen.choose(host); break;
             case "openAccounts": Telephone.openAccounts(host); break;
             case "permission": Permissions.open(host, value); break;
-            case "copyAddress": copy("Aura Call ring address", Link.SERVER + "/" + store.topic()); break;
+            case "copyAddress": copy("Aura Call ring address", store.ringAddress()); break;
             case "newAddress":
                 store.newTopic();
-                Contact.get(host).newKey();
-                RuntimeWorker.reconnect();
+                addressChanged();
                 break;
             case "copyReport":
                 try {

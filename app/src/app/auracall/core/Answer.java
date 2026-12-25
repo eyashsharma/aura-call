@@ -24,7 +24,7 @@ public final class Answer {
     public static final String TYPE = "answer";
     /** An answer that is further from now than this is not taken. */
     public static final long LIFE_SECONDS = 24 * 60 * 60;
-    /** The most encrypted letters, so that the whole message stays below the 4096 bytes that ntfy takes. */
+    /** The most encrypted letters, so that the whole message stays below the 4096 bytes that a ring server takes. */
     private static final int SEALED_LIMIT = 3800;
     private static final int HALF = 64;
 

@@ -1121,9 +1121,10 @@ public class PhoneTest {
         until("the reason shows", () -> chat().getString("problem").contains("Remote Control is not there"));
         press("End call");
         assertEquals("", file("sent"));
-        assertTrue(new File(app.getFilesDir(), "linux/no-remote").delete());
         // The app starts again, as after a restart of the phone.
+        ReflectionHelpers.callInstanceMethod(ReflectionHelpers.getStaticField(Class.forName("app.auracall.engine.Contact"), "contact"), "stop");
         forget("Contact", "contact");
+        assertTrue(new File(app.getFilesDir(), "linux/no-remote").delete());
         act("testMainChat", "");
         until("both are sent", () -> file("sent").split("\n").length == 2);
         assertTrue(file("sent").indexOf("Book a table") < file("sent").indexOf("only a test"));
@@ -2231,5 +2232,77 @@ public class PhoneTest {
         act("newAddress", "");
         act("copyAddress", "");
         assertFalse(address.equals(clip.getPrimaryClip().getItemAt(0).getText().toString()));
+    }
+
+    @Test
+    public void aRelayOfOnesOwn() throws Exception {
+        android.content.ClipboardManager clip = app.getSystemService(android.content.ClipboardManager.class);
+        act("copyAddress", "");
+        String before = clip.getPrimaryClip().getItemAt(0).getText().toString();
+        for (String wrong : new String[] {"http://relay.example.com", "my relay", "localhost", "https://relay.example.com/aura-1", "https://a.example.com?x=1"}) {
+            assertTrue(wrong, act("server", wrong).contains("not the address of a relay"));
+        }
+        assertEquals("", state().getString("server"));
+        assertEquals("", act("server", " https://Aura-Relay.example.workers.dev/ "));
+        assertEquals("https://aura-relay.example.workers.dev", state().getString("server"));
+        act("copyAddress", "");
+        String own = clip.getPrimaryClip().getItemAt(0).getText().toString();
+        assertTrue(own, own.matches("https://aura-relay\\.example\\.workers\\.dev/aura-[0-9a-f]{40}"));
+        assertFalse("a new address", own.endsWith(before.substring(before.lastIndexOf('/'))));
+        assertEquals("", act("server", "aura-relay.example.workers.dev"));
+        act("copyAddress", "");
+        assertEquals("the same relay changes nothing", own, clip.getPrimaryClip().getItemAt(0).getText().toString());
+        act("copyReport", "");
+        String report = clip.getPrimaryClip().getItemAt(0).getText().toString();
+        assertTrue(report, report.contains("over a relay"));
+        assertFalse(report, report.contains("example"));
+
+        assertEquals("", act("mainChat", "https://claude.ai/code/" + CHAT));
+        act("testMainChat", "");
+        until("the request has the relay", () -> file("sent").contains(own));
+        assertEquals("", act("server", ""));
+        act("copyAddress", "");
+        assertTrue(clip.getPrimaryClip().getItemAt(0).getText().toString().startsWith("https://ntfy.sh/aura-"));
+    }
+
+    @Test
+    public void aCallComesOverTheRelay() throws Exception {
+        java.net.ServerSocket door = new java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress());
+        List<String> asked = Collections.synchronizedList(new ArrayList<>());
+        java.util.concurrent.BlockingQueue<String> messages = new java.util.concurrent.LinkedBlockingQueue<>();
+        Thread relay = new Thread(() -> {
+            while (!door.isClosed()) {
+                try (java.net.Socket line = door.accept()) {
+                    java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(line.getInputStream(), "US-ASCII"));
+                    asked.add(in.readLine());
+                    String key = "";
+                    for (String header; !(header = in.readLine()).isEmpty(); ) if (header.startsWith("Sec-WebSocket-Key: ")) key = header.substring(19);
+                    byte[] proof = java.security.MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes("US-ASCII"));
+                    java.io.OutputStream out = line.getOutputStream();
+                    out.write(("HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: " + java.util.Base64.getEncoder().encodeToString(proof) + "\r\n\r\n").getBytes("US-ASCII"));
+                    byte[] text = messages.take().getBytes("UTF-8");
+                    out.write(new byte[] {(byte) 0x81, 126, (byte) (text.length >> 8), (byte) text.length});
+                    out.write(text);
+                    out.flush();
+                } catch (Exception ended) {
+                    // The next connection is a new one.
+                }
+            }
+        });
+        relay.setDaemon(true);
+        relay.start();
+        Object store = ReflectionHelpers.callConstructor(Class.forName("app.auracall.engine.Store"), ReflectionHelpers.ClassParameter.from(android.content.Context.class, app));
+        ReflectionHelpers.callInstanceMethod(store, "setServer", ReflectionHelpers.ClassParameter.from(String.class, "http://127.0.0.1:" + door.getLocalPort()));
+        link = ReflectionHelpers.callConstructor(Class.forName("app.auracall.engine.Link"), ReflectionHelpers.ClassParameter.from(android.content.Context.class, app));
+        until("the phone is connected", () -> ReflectionHelpers.<Boolean>callInstanceMethod(link, "isConnected"));
+        assertTrue(asked.get(0), asked.get(0).matches("GET /aura-[0-9a-f]{40}/ws\\?since=[0-9]{10} HTTP/1\\.1"));
+        messages.add(new JSONObject().put("event", "message").put("id", "m7").put("time", System.currentTimeMillis() / 1000)
+                .put("message", "{\"type\":\"call\",\"say\":\"The parcel is here\"}").toString());
+        until("the phone rings", () -> {
+            Intent started = shadowOf(app).peekNextStartedService();
+            return started != null && started.getComponent().getClassName().contains("Ring");
+        });
+        until("it comes back and asks for what is new", () -> asked.size() > 1 && asked.get(1).contains("/ws?since=m7 "));
+        door.close();
     }
 }

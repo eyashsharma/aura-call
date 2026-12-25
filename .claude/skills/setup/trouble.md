@@ -40,5 +40,7 @@ Ask for the exact words on Home or on the call first. **Copy test report** under
 | Claude does not hear them | Microphone permission, and the phone's speech service: the Google app with voice typing must be there and up to date. Then Voice, **Say a sentence**. |
 | Claude stops while it speaks, or hears itself | Less volume, or the earpiece. It learns the echo of the phone over the first calls. |
 | A limit or plan message | Their Claude plan has a limit. The app says when it ends. |
-| Ringing from outside gives HTTP 429 | ntfy.sh limits messages for each internet address, and cloud addresses are shared. Wait, or send from another network. Alarms on the phone do not depend on it. |
-| The main chat does not answer | Its session must exist and must reach `ntfy.sh`. Settings, More, Main chat shows the reason. |
+| Ringing from outside gives HTTP 429 | ntfy.sh limits messages for each internet address, and cloud addresses are shared. Wait, or set up a relay of their own: step 13 in [phone.md](phone.md). Alarms on the phone do not depend on it. |
+| Ring address says "Needs a look" | The reason stands inside. With a relay: open its address in the phone's browser, over Wi-Fi and over mobile data. It must say "The Aura Call relay is running." If only one network works, the other blocks it. |
+| Ringing from outside gives HTTP 404 | No phone listens at this address. After a new address or another server, copy the ring address again. |
+| The main chat does not answer | Its session must exist and must reach `ntfy.sh`, or their relay. Settings, More, Main chat shows the reason. |

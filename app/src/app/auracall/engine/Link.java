@@ -6,24 +6,19 @@ import android.net.Network;
 import android.os.PowerManager;
 import app.auracall.core.AlarmPlan;
 import app.auracall.core.RingOrder;
-import java.io.BufferedReader;
+import app.auracall.core.WebSocket;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Listens on this phone's ring address at ntfy.sh, a free public server. The
- * address is secret, and a message can only ring this phone, add an alarm or
- * bring an answer from the main chat. See RingOrder.
+ * Listens on this phone's ring address, at the free public server ntfy.sh or at
+ * a relay of the person's own. The address is secret, and a message can only
+ * ring this phone, add an alarm or bring an answer from the main chat. See
+ * RingOrder.
  */
 final class Link {
-    /** The public ntfy server that carries calls from outside. */
-    static final String SERVER = "https://ntfy.sh";
     /** The server says something every 45 seconds, so a longer silence means that the connection is dead. */
     private static final int SILENCE = 100 * 1000;
     private static final int LONGEST_PAUSE = 60 * 1000;
@@ -43,10 +38,13 @@ final class Link {
         }
     };
     private final Object pause = new Object();
+    /** Something changed, so the next try is not to wait. */
+    private boolean hurried;
     private volatile boolean closed;
     private volatile boolean connected;
     private volatile long lastSign;
-    private volatile HttpURLConnection connection;
+    private volatile String problem = "";
+    private volatile WebSocket connection;
 
     Link(Context context) {
         this.context = context;
@@ -70,18 +68,23 @@ final class Link {
         return connected;
     }
 
+    /** Why there is no connection, or an empty string. */
+    String problem() {
+        return connected ? "" : problem;
+    }
+
     /** Drops a connection that has gone quiet, so that a new one is made. */
     void check() {
         if (System.currentTimeMillis() - lastSign > SILENCE) restart();
     }
 
     void restart() {
-        final HttpURLConnection current = connection;
+        final WebSocket current = connection;
         if (current != null) {
             new Thread("link-drop") {
                 @Override
                 public void run() {
-                    current.disconnect();
+                    current.close();
                 }
             }.start();
         }
@@ -96,6 +99,7 @@ final class Link {
 
     private void hurry() {
         synchronized (pause) {
+            hurried = true;
             pause.notifyAll();
         }
     }
@@ -106,17 +110,24 @@ final class Link {
             long begin = System.currentTimeMillis();
             try {
                 read();
+                problem = "The server ended the connection.";
+            } catch (java.net.UnknownHostException nowhere) {
+                problem = "No server was found there.";
             } catch (IOException dropped) {
-                // Try again below.
+                String why = String.valueOf(dropped.getMessage());
+                problem = why.startsWith("HTTP ") ? "The server refuses this phone: " + why : "No connection to the server.";
             } catch (RuntimeException unexpected) {
                 Brain.LOG.add("Link error: " + unexpected);
             }
             connected = false;
             if (closed) return;
+            if (!Phone.isOnline(context)) problem = "This phone is offline.";
             wait = System.currentTimeMillis() - begin > SILENCE ? 1000 : Math.min(wait * 2, LONGEST_PAUSE);
             synchronized (pause) {
                 try {
-                    pause.wait(wait);
+                    if (!hurried) pause.wait(wait);
+                    if (hurried) wait = 1000;
+                    hurried = false;
                 } catch (InterruptedException stop) {
                     return;
                 }
@@ -132,24 +143,21 @@ final class Link {
             since = String.valueOf(System.currentTimeMillis() / 1000);
             store.setLastMessage(since);
         }
-        HttpURLConnection http = (HttpURLConnection) new URL(SERVER + "/" + topic + "/json?since=" + since).openConnection();
-        connection = http;
-        http.setConnectTimeout(20000);
-        http.setReadTimeout(SILENCE);
+        WebSocket server = new WebSocket(store.ringAddress() + "/ws?since=" + since, SILENCE);
+        connection = server;
         try {
-            if (http.getResponseCode() != 200) throw new IOException("HTTP " + http.getResponseCode());
-            BufferedReader lines = new BufferedReader(new InputStreamReader(http.getInputStream(), StandardCharsets.UTF_8));
+            server.open();
             lastSign = System.currentTimeMillis();
             connected = true;
-            for (String line; !closed && (line = lines.readLine()) != null; ) {
+            for (String line; !closed && (line = server.read()) != null; ) {
                 wakeLock.acquire(30000);
                 lastSign = System.currentTimeMillis();
                 if (!topic.equals(store.topic())) return; // The address is a new one.
-                message(line);
+                if (!line.isEmpty()) message(line);
             }
         } finally {
             connection = null;
-            http.disconnect();
+            server.close();
         }
     }
 

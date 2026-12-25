@@ -30,7 +30,7 @@ Aura Call is under the GNU General Public License, version 3 (`LICENSE`). These 
 
 ## Used to build and test
 
-JDK, aapt, dalvik-exchange, zipalign, apksigner, the Android library of Robolectric, Robolectric and JUnit are not in this repository. Each comes under its own license from Ubuntu or Maven Central.
+JDK, aapt, dalvik-exchange, zipalign, apksigner, the Android library of Robolectric, Robolectric, JUnit and Cloudflare's Wrangler for the relay are not in this repository. Each comes under its own license from Ubuntu, Maven Central or npm.
 
 ## musl
 

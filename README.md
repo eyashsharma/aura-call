@@ -71,7 +71,8 @@ To do it without Claude, see [Build](#build), and
   download of 380 MB, and stays only if the phone makes it fast enough.
 - **Understanding:** say one sentence in Settings to see who writes it down
   better, the phone itself or its speech service, and choose.
-- **Ring address:** another chat or a script can ring the phone, see below.
+- **Ring address:** another chat or a script can ring the phone, see below. The messages
+  come over the free server ntfy.sh, or over a relay of your own.
 - **Updates:** most changes arrive as a signed file, without a new install.
 
 It needs Android 8 or later, a 64-bit ARM phone, 4 GB of memory, 1.5 GB of free
@@ -90,7 +91,7 @@ chats and tap Connect. It is stored on the phone only. Then, on a call:
    Without internet it waits on the phone, also through a restart.
 3. The chat runs the short command from the request to answer. Claude tells you
    the answer in this call or in the next one, and it shows under Settings, More,
-   Main chat until then. When ntfy.sh does not take it, the command says NOT SENT and
+   Main chat until then. When the server does not take it, the command says NOT SENT and
    why, and the chat tells you. An answer that starts with `CALL:` rings the phone.
 4. After such a call, the phone sends the chat one short note: you picked up, you
    declined, nobody picked up, or it did not ring and why.
@@ -112,14 +113,14 @@ so on the call. Send a test in Settings tries the whole way.
 
 The connection to the chat opens for a waiting request and closes soon after.
 Answers do not need it: they come encrypted over the ring address below. The chat
-needs `openssl`, `curl` and access to ntfy.sh for that. ntfy.sh keeps a message
-for about 12 hours, so an answer is lost when the phone is offline for longer.
+needs `openssl`, `curl` and access to ntfy.sh, or to your own relay, for that. ntfy.sh
+keeps a message for about 12 hours and a relay for 24, so an answer is lost when the phone is offline for longer.
 The request therefore asks the chat to write the answer in the chat too.
 
 ## Ringing the phone from outside
 
 Each phone makes its own secret address at [ntfy.sh](https://ntfy.sh), a free
-public message service. Copy it under Settings, More, Ring address. Send a call:
+public message service, or at [a relay of your own](relay/README.md). Copy it under Settings, More, Ring address. Send a call:
 
     curl -d '{"type":"call","say":"Your parcel is here"}' RING_ADDRESS
 
@@ -137,13 +138,15 @@ repeats can have a first day in `from` and a last day in `until`.
 
 Such a message can ring the phone or add an alarm, and nothing else. Whoever has
 the address can do both, so keep it secret, and make a new one in Settings if it
-leaks. ntfy.sh can read these messages, so put nothing private in them. Only the
+leaks. The server can read these messages, so put nothing private in them. Only the
 answers of the main chat, which use the same address, are encrypted.
 
 ntfy.sh accepts a limited number of messages per day from one internet address.
 In a cloud service that address is shared, so a message can be refused with HTTP
 429 through no fault of yours. That goes for the answers of the main chat too. Always
-check for HTTP 200. Alarms and wake-up calls are stored on the phone and do not depend
+check for HTTP 200. A [relay of your own](relay/README.md) in a free Cloudflare account
+has no such neighbours. Enter its address under Settings, More, Ring address. The phone
+then listens there instead, at a new address and with new keys. Alarms and wake-up calls are stored on the phone and do not depend
 on it.
 
 ## How it works
@@ -175,7 +178,7 @@ conversation that starts with your notes and the remembered facts.
   when something fails. `Letter` holds the wording.
 - `Answer` is the way back: a message `{"type":"answer","iv":…,"text":…,"mac":…}`
   at the ring address. `text` holds the time and the words, encrypted with
-  AES-256-CTR. `mac` is an HMAC-SHA256 over `iv.text`. So ntfy.sh cannot read,
+  AES-256-CTR. `mac` is an HMAC-SHA256 over `iv.text`. So the server cannot read,
   change or invent an answer. It can see when one comes and how long it is, and it
   could hold one back.
 - The command adds the id that Claude Code gives to programs in its session, so an
@@ -198,7 +201,15 @@ conversation that starts with your notes and the remembered facts.
 - What the chat wants with the alarms comes as an answer does: encrypted, signed with
   the phone's key, and taken once. One that is older than the last is refused, so
   nobody can hold it back and let it through later. All of it is done or nothing.
-  The list goes to the chat over your own Claude account and not over ntfy.sh.
+  The list goes to the chat over your own Claude account and not over the ring address.
+
+### The ring address
+
+`Link` listens all the time over one WebSocket, which `WebSocket` in `core` reads. ntfy.sh
+and the relay speak the same protocol: `ADDRESS/ws?since=ID` brings what came after that
+message and then each new one, and a sign of life every 45 seconds. After 100 seconds of
+silence or a change of network, the phone connects again. The relay in `relay` is one
+Durable Object on Cloudflare that sleeps between the signs.
 
 ### The power button
 
@@ -408,6 +419,7 @@ The comments at the top of the scripts say what they need.
 | `test/PartsTest.java` | Alarm times, messages, letters to the main chat and its encrypted answers, alarm orders, tools and update files, with JUnit. Needs `openssl` and a finished build |
 | `test/PhoneTest.java` | Calls, alarms, the main chat and restarts on the Android 16 framework, with Robolectric. `fake-claude.py` answers in place of Claude Code |
 | `test/HearingTest.java` | Hearing a person over Claude's voice, echo and noise, in a simulated room |
+| `relay/test` | The relay in Cloudflare's own runtime, with Node.js: `npm install` and `npm test` in `relay` |
 | `test/VoiceTest.java` | Download, measuring and speech of Omega with the real model on a Linux computer |
 | `test/CoreTest.java` | Setup, the sign-in page and a conversation with the real Claude Code on a Linux computer |
 

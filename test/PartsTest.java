@@ -18,6 +18,7 @@ import app.auracall.core.Pauses;
 import app.auracall.core.Sentences;
 import app.auracall.core.Session;
 import app.auracall.core.Tone;
+import app.auracall.core.WebSocket;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -352,6 +353,101 @@ public class PartsTest {
         assertEquals("nothing goes out", "", post(key, longest.append(longest).toString(), 200, "NOT SENT: the answer is too long"));
         post(key, "Hello", 429, "NOT SENT: {\"error\":\"reason\"} HTTP 429");
         assertEquals("aura-[key] [key]", app.auracall.core.Log.clean("aura-" + key.substring(0, 40) + " " + key));
+    }
+
+    @Test
+    public void listeningToAServer() throws Exception {
+        final java.net.ServerSocket door = new java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress());
+        final List<String> asked = java.util.Collections.synchronizedList(new ArrayList<String>());
+        final byte[] pong = new byte[8];
+        Thread server = new Thread() {
+            @Override
+            public void run() {
+                try {
+                    java.net.Socket line = greet(door, asked, "HTTP/1.1 101 Switching Protocols", true);
+                    java.io.OutputStream out = line.getOutputStream();
+                    String word = "\u0928\u092e\u0938\u094d\u0924\u0947";
+                    byte[] all = word.getBytes("UTF-8");
+                    // One text in two parts, cut inside a letter, with a ping between them.
+                    out.write(new byte[] {0x01, 4});
+                    out.write(all, 0, 4);
+                    out.write(new byte[] {(byte) 0x89, 2, 'h', 'i'});
+                    out.write(new byte[] {(byte) 0x80, (byte) (all.length - 4)});
+                    out.write(all, 4, all.length - 4);
+                    byte[] large = new byte[4000];
+                    java.util.Arrays.fill(large, (byte) 'x');
+                    out.write(new byte[] {(byte) 0x81, 126, 4000 >> 8, (byte) (4000 & 255)});
+                    out.write(large);
+                    out.flush();
+                    for (int i = 0; i < pong.length; i++) pong[i] = (byte) line.getInputStream().read();
+                    out.write(new byte[] {(byte) 0x88, 2, 3, (byte) 232});
+                    out.flush();
+                    greet(door, asked, "HTTP/1.1 429 Too Many Requests", true);
+                    greet(door, asked, "HTTP/1.1 101 Switching Protocols", false);
+                    greet(door, asked, "HTTP/1.1 101 Switching Protocols", true);
+                } catch (java.io.IOException gone) {
+                    asked.add(gone.toString());
+                }
+            }
+        };
+        server.start();
+        String address = "http://127.0.0.1:" + door.getLocalPort() + "/aura-1/ws?since=5";
+        WebSocket socket = new WebSocket(address, 5000);
+        socket.open();
+        assertEquals("a ping is a sign", "", socket.read());
+        assertEquals("\u0928\u092e\u0938\u094d\u0924\u0947", socket.read());
+        assertEquals(4000, socket.read().length());
+        assertEquals(null, socket.read());
+        assertEquals("GET /aura-1/ws?since=5 HTTP/1.1", asked.get(0));
+        assertEquals((byte) 0x8a, pong[0]);
+        assertEquals("masked", (byte) 0x82, pong[1]);
+        assertEquals("hi", "" + (char) (pong[6] ^ pong[2]) + (char) (pong[7] ^ pong[3]));
+        for (String problem : new String[] {"HTTP 429", "the server is not a relay"}) {
+            try {
+                new WebSocket(address, 5000).open();
+                fail(problem);
+            } catch (java.io.IOException refused) {
+                assertEquals(problem, refused.getMessage());
+            }
+        }
+        final WebSocket quiet = new WebSocket(address, 60000);
+        quiet.open();
+        new Thread() {
+            @Override
+            public void run() {
+                quiet.close();
+            }
+        }.start();
+        long begin = System.currentTimeMillis();
+        try {
+            assertEquals(null, quiet.read());
+        } catch (java.io.IOException closed) {
+            // Either way it does not wait.
+        }
+        assertTrue(System.currentTimeMillis() - begin < 5000);
+        try {
+            quiet.open();
+            fail("closed is closed");
+        } catch (java.io.IOException closed) {
+            // As it should be.
+        }
+        door.close();
+    }
+
+    private static java.net.Socket greet(java.net.ServerSocket door, List<String> asked, String status, boolean honest) throws java.io.IOException {
+        java.net.Socket line = door.accept();
+        java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(line.getInputStream(), "US-ASCII"));
+        String key = "";
+        asked.add(in.readLine());
+        for (String header; !(header = in.readLine()).isEmpty(); ) if (header.startsWith("Sec-WebSocket-Key: ")) key = header.substring(19);
+        try {
+            byte[] proof = java.security.MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes("US-ASCII"));
+            line.getOutputStream().write((status + "\r\nsec-websocket-accept: " + (honest ? java.util.Base64.getEncoder().encodeToString(proof) : "no") + "\r\n\r\n").getBytes("US-ASCII"));
+        } catch (java.security.GeneralSecurityException missing) {
+            throw new IllegalStateException(missing);
+        }
+        line.getOutputStream().flush();
+        return line;
     }
 
     @Test

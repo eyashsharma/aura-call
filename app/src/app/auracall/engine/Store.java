@@ -21,6 +21,7 @@ final class Store {
     private static final int FAILED_CALLS = 3;
     private static final long DAY_MILLIS = 24 * 60 * 60 * 1000L;
     private static final long MODEL_REST_MILLIS = 3 * 60 * 60 * 1000L;
+    static final String PUBLIC_SERVER = "https://ntfy.sh";
     private static final Object LOCK = new Object();
 
     private final SharedPreferences saved;
@@ -151,6 +152,27 @@ final class Store {
         synchronized (LOCK) {
             String topic = saved.getString("topic", "");
             return topic.isEmpty() ? newTopic() : topic;
+        }
+    }
+
+    /** Where another chat sends its messages for this phone. */
+    String ringAddress() {
+        synchronized (LOCK) {
+            return server() + "/" + topic();
+        }
+    }
+
+    /** The server that carries messages from outside: ntfy.sh, or a relay of the person's own. */
+    String server() {
+        return saved.getString("server", PUBLIC_SERVER);
+    }
+
+    /** Takes effect together with a new address, because the messages of one server mean nothing to another. */
+    void setServer(String server) {
+        synchronized (LOCK) {
+            if (server.equals(PUBLIC_SERVER)) saved.edit().remove("server").commit();
+            else saved.edit().putString("server", server).commit();
+            newTopic();
         }
     }
 

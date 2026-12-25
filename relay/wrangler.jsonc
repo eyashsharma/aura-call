@@ -1,0 +1,11 @@
+{
+  "name": "aura-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Logs would hold the ring address.
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
+  "migrations": [{ "tag": "relay", "new_sqlite_classes": ["Relay"] }]
+}

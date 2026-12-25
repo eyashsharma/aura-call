@@ -52,6 +52,12 @@ final class RuntimeWorker extends Worker {
         return current != null && current.isConnected();
     }
 
+    /** Why no calls from outside can arrive, or an empty string. */
+    static String linkProblem() {
+        Link current = link;
+        return current == null ? "" : current.problem();
+    }
+
     /** Starts listening on the new address after it changed. */
     static void reconnect() {
         Link current = link;

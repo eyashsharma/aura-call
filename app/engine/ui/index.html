@@ -298,11 +298,18 @@
           </div>
         </details>
         <details name="more" id="addressBox">
-          <summary><span><b>Ring address</b><small>Lets another chat ring this phone</small></span></summary>
+          <summary><span><b>Ring address</b><small id="addressNow"></small></span></summary>
           <div class="inside">
             <p class="soft small">With this address, Claude in another chat can ring this phone or add an alarm. Give it to nobody else. A new address switches the old one off.</p>
+            <p id="addressProblem" class="error" role="alert" hidden></p>
             <button data-act="copyAddress" class="wide copy">Copy ring address</button>
             <button data-act="newAddress" class="wide" data-sure="Make a new address?">Make a new address</button>
+            <h3>Your own relay</h3>
+            <p class="soft small">Messages come over the free server ntfy.sh, which refuses some from cloud services. A relay of your own at Cloudflare is free too, and the README tells how. Choosing one makes a new address.</p>
+            <label for="server">Address of your relay</label>
+            <input id="server" type="url" autocomplete="off" placeholder="Empty means ntfy.sh">
+            <p id="serverError" class="error" role="alert" hidden style="margin-top:10px"></p>
+            <button id="saveServer" class="wide">Use this relay</button>
           </div>
         </details>
         <details name="more" id="helpBox">
@@ -339,7 +346,7 @@ const PHASES = {
 const DAYS = [["mon", "M", "Monday"], ["tue", "T", "Tuesday"], ["wed", "W", "Wednesday"], ["thu", "T", "Thursday"], ["fri", "F", "Friday"], ["sat", "S", "Saturday"], ["sun", "S", "Sunday"]];
 const LANGUAGES = [["en-IN", "English (India)"], ["en-US", "English (United States)"], ["en-GB", "English (United Kingdom)"], ["hi-IN", "Hindi, with English words"], ["bn-IN", "Bengali"], ["gu-IN", "Gujarati"], ["kn-IN", "Kannada"], ["ml-IN", "Malayalam"], ["mr-IN", "Marathi"], ["pa-IN", "Punjabi"], ["ta-IN", "Tamil"], ["te-IN", "Telugu"], ["ur-PK", "Urdu"], ["ar-SA", "Arabic"], ["zh-CN", "Chinese"], ["fr-FR", "French"], ["de-DE", "German"], ["id-ID", "Indonesian"], ["it-IT", "Italian"], ["ja-JP", "Japanese"], ["ko-KR", "Korean"], ["pt-BR", "Portuguese (Brazil)"], ["ru-RU", "Russian"], ["es-ES", "Spanish"], ["es-MX", "Spanish (Mexico)"], ["tr-TR", "Turkish"], ["vi-VN", "Vietnamese"]];
 const openGroups = new Set();
-let firstDay = "", shownButton = null, shownMonth = "", monthsAhead = 0, shownPermissions = "", shownAlarms = "", shownVoices = "", shownUnderstanding = "", shownMemories = "", shownChat = "", shownChatId = "", notesTouched = false, notesLoaded = "", lineAct = null, editing = "", kind = "wake", days = new Set();
+let firstDay = "", shownButton = null, shownMonth = "", monthsAhead = 0, shownPermissions = "", shownAlarms = "", shownVoices = "", shownUnderstanding = "", shownMemories = "", shownChat = "", shownChatId = "", shownServer = "", notesTouched = false, notesLoaded = "", lineAct = null, editing = "", kind = "wake", days = new Set();
 
 function text(id, value) {
   const node = $(id);
@@ -406,6 +413,7 @@ function draw() {
   drawUnderstanding(s.understanding);
   drawKnowledge(s);
   drawChat(s.mainChat);
+  drawAddress(s);
 
   for (const [id, value] of [["caller", s.caller === "Aura" ? "" : s.caller], ["language", s.language]]) {
     if (document.activeElement !== $(id) && $(id).value !== value) {
@@ -536,6 +544,13 @@ function drawKnowledge(s) {
     row.append(words, forget);
     $("memories").append(row);
   }
+}
+
+/** Who carries the messages from outside, and whether that works. */
+function drawAddress(s) {
+  $("addressNow").textContent = s.connected ? "Connected" + (s.server ? " over your relay" : "") : s.linkProblem ? "Needs a look" : "Not connected";
+  text("addressProblem", s.connected ? "" : s.linkProblem);
+  if (s.server !== shownServer) $("server").value = shownServer = s.server;
 }
 
 /** The chat that gets the requests from calls, what waits for it, and what it answered. */
@@ -790,6 +805,8 @@ $("saveAlarm").onclick = () => {
 $("cancelEdit").onclick = clearEditor;
 $("caller").onchange = () => act("caller", $("caller").value);
 $("language").onchange = () => act("language", $("language").value);
+$("server").oninput = () => { $("saveServer").textContent = shownServer && !$("server").value.trim() ? "Use ntfy.sh" : "Use this relay"; };
+$("saveServer").onclick = () => { text("serverError", Aura.act("server", $("server").value)); $("server").blur(); draw(); $("server").oninput(); };
 $("saveChat").onclick = () => { text("chatError", $("chatId").value.trim() ? Aura.act("mainChat", $("chatId").value) : "Paste the link or the id first."); $("chatId").blur(); draw(); };
 $("before").onclick = () => { monthsAhead--; draw(); };
 $("after").onclick = () => { monthsAhead++; draw(); };

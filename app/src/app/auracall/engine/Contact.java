@@ -452,7 +452,7 @@ final class Contact {
             boolean note = next.has("note");
             String outcome = current.send("bridge:" + store.mainChat(), note ? Letter.note(next.optString("text"), next.optString("note"))
                     : Letter.request(next.optInt("id"), next.optString("when"), next.optString("text"),
-                    Answer.command(store.answerKey(), Link.SERVER + "/" + store.topic())));
+                    Answer.command(store.answerKey(), store.ringAddress())));
             if (!outcome.isEmpty()) {
                 fail(OVER.matcher(outcome).find() ? sessionIsOver() : outcome);
                 return false;

@@ -24,3 +24,6 @@ libs/
 *.idsig
 *.aura
 __pycache__/
+node_modules/
+.wrangler/
+.dev.vars*
